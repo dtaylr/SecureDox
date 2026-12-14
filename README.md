@@ -34,6 +34,7 @@ Core services:
 - `apps/worker`: async OCR/validation worker.
 - `packages/test-framework`: reusable SDET helpers.
 - `apps/mcp-test-architect`: local MCP server for AI-assisted test design.
+- `tools/qip`: reusable advisory release-risk and coverage intelligence engine.
 
 ## Test Architecture
 
@@ -146,6 +147,8 @@ make test-observability
 make test-platform
 yarn gate:release
 ```
+
+Generate the additive QIP advisory locally with `make qip-analyze BASE=origin/main HEAD=HEAD`. It emits `assessment.json`, `assessment.md`, `selected-tests.json`, `evidence.json`, and `metrics.json`; it never reduces mandatory test execution or blocks releases by default. See [`tools/qip/README.md`](tools/qip/README.md).
 
 ## Reviewer Fast Path
 

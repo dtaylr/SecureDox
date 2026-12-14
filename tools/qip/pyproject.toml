@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "securedox-qip"
+version = "0.1.0"
+description = "Deterministic release risk and coverage intelligence for SecureDox"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest~=8.3.4", "pytest-asyncio~=0.25.0"]
+
+[project.scripts]
+qip = "qip.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]

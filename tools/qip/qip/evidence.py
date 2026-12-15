@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 from pathlib import Path
 
 
@@ -22,5 +23,5 @@ def inspect_artifact(path: Path) -> dict:
         counts = {key: sum(int(s.attrib.get(key, 0)) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
         if counts['tests'] < counts['failures'] + counts['errors'] + counts['skipped']: raise ValueError('invalid test counts')
         return {'status': 'measured', **counts}
-    except (ET.ParseError, ValueError, KeyError):
+    except (ET.ParseError, DefusedXmlException, ValueError, KeyError):
         return {'status': 'invalid'}

@@ -96,12 +96,14 @@ def write_report(assessment: ReleaseAssessment, output_dir: str) -> Path:
     (out / "assessment.json").write_text(json.dumps(data, indent=2) + "\n")
     (out / "selected-tests.json").write_text(json.dumps(assessment.selected_tests.model_dump(mode="json"), indent=2) + "\n")
     (out / "evidence.json").write_text(json.dumps([e.model_dump(mode="json") for e in assessment.evidence], indent=2) + "\n")
-    (out / "metrics.json").write_text(json.dumps({"changed_files": len(assessment.change_set.files), "impacted_components": len(assessment.impacted_components), "selected_tests": len(assessment.selected_tests.identifiers), "evidence_records": len(assessment.evidence), "risk_score": assessment.risk.score}, indent=2) + "\n")
+    (out / "metrics.json").write_text(json.dumps({"changed_files": len(assessment.change_set.files), "impacted_components": len(assessment.impacted_components), "selected_tests": len(assessment.selected_tests.identifiers), "evidence_records": len(assessment.evidence), "risk_score": assessment.risk.score, "risk_dimensions": assessment.risk.dimensions, "risk_weights": assessment.risk.weights, "risk_contributions": assessment.risk.contributions, "note": "Advisory change score; security and release gate results are separate."}, indent=2) + "\n")
     lines = [f"# QIP Release Assessment", "", f"Recommendation: **{assessment.recommendation}**", f"Risk: **{assessment.risk.level} ({assessment.risk.score}/100)**", "", assessment.change_set.summary, "", "## Changed files"]
     lines.extend(f"- `{f.path}` ({f.kind.value})" for f in assessment.change_set.files)
     lines += ["", "## Selected tests"]
     lines.extend(f"- `{t}`" for t in assessment.selected_tests.identifiers) or lines.append("- None mapped")
     lines += ["", "## Policy triggers"] + [f"- {x}" for x in assessment.policy_triggers] + ["", "## Limitations"] + [f"- {x}" for x in assessment.limitations]
+    lines += ["", "## Risk score calculation", "", "Advisory change score only; mandatory security and release gates are evaluated separately.", ""]
+    lines.extend(f"- {key}: {assessment.risk.dimensions[key]:.1f}/100 × {assessment.risk.weights[key]:.2f} = {assessment.risk.contributions[key]:.2f} points" for key in assessment.risk.weights)
     (out / "assessment.md").write_text("\n".join(lines) + "\n")
     manifest = {}
     for path in sorted(out.iterdir()):

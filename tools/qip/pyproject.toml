@@ -7,7 +7,7 @@ name = "securedox-qip"
 version = "0.1.0"
 description = "Deterministic release risk and coverage intelligence for SecureDox"
 requires-python = ">=3.11"
-dependencies = ["pydantic==2.14.4"]
+dependencies = ["pydantic==2.14.4", "defusedxml==0.7.1"]
 
 [project.optional-dependencies]
 dev = ["pytest==8.3.5", "pytest-asyncio==0.25.3"]

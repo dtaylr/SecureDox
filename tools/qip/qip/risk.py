@@ -13,4 +13,4 @@ def score(changes: ChangeSet, graph: DependencyGraph, gap_count: int, historical
     total = sum(dimensions[k] * WEIGHTS[k] for k in WEIGHTS)
     level = "critical" if total >= 75 else "high" if total >= 50 else "medium" if total >= 25 else "low"
     rationale = {k: f"{v:.1f}/100 based on deterministic repository evidence" for k, v in dimensions.items()}
-    return RiskAssessment(score=round(total, 2), level=level, dimensions=dimensions, rationale=rationale)
+    return RiskAssessment(score=round(total, 2), level=level, dimensions=dimensions, rationale=rationale, weights=WEIGHTS.copy(), contributions={k: round(dimensions[k] * WEIGHTS[k], 2) for k in WEIGHTS})

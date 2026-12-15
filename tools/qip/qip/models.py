@@ -118,6 +118,8 @@ class RiskAssessment(StrictModel):
     level: Literal["low", "medium", "high", "critical"]
     dimensions: dict[str, float]
     rationale: dict[str, str]
+    weights: dict[str, float] = Field(default_factory=dict)
+    contributions: dict[str, float] = Field(default_factory=dict)
 
 
 class ReleaseAssessment(StrictModel):

@@ -2,6 +2,9 @@ from pathlib import Path
 
 from qip.analysis import dependencies, discover_tests
 from qip.retrieval import ingest
+from qip.evidence import inspect_artifact
+from qip.risk import score
+from qip.models import ChangeSet, DependencyGraph
 
 
 ROOT = Path(__file__).parents[3]
@@ -26,3 +29,14 @@ def test_evidence_is_read_from_requested_revision_not_worktree():
     record = next(item for item in ingest(str(ROOT), head, ["README.md"]))
     assert record.source_revision == head
     assert record.content == expected[:20_000]
+
+
+def test_xml_external_entity_is_rejected(tmp_path):
+    artifact = tmp_path / "coverage.xml"
+    artifact.write_text('<!DOCTYPE coverage [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><coverage line-rate="0.8">&xxe;</coverage>')
+    assert inspect_artifact(artifact) == {"status": "invalid"}
+
+
+def test_risk_contributions_reconcile_with_total():
+    risk = score(ChangeSet(base="a", head="b"), DependencyGraph(), 0)
+    assert round(sum(risk.contributions.values()), 2) == risk.score

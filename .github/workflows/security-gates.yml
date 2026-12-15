@@ -77,12 +77,14 @@ jobs:
         run: make sast
 
       - name: Dependency scan
+        if: success() || failure()
         run: make sca
 
       - name: npm/yarn/OSV audit
         run: make dep-audit
 
       - name: SBOM
+        if: success() || failure()
         run: make sbom
 
       - name: Dockerfile lint

@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
         if opts.runtime_artifact: config['runtime_artifacts'] = opts.runtime_artifact
         request = AnalysisRequest.model_validate(config)
         assessment = run(request)
-        out = write_report(assessment, request.output_dir); print(json.dumps({"output": str(out), "recommendation": assessment.recommendation, "risk": assessment.risk.score}, indent=2)); return 0
+        out = write_report(assessment, request.output_dir)
+        print(json.dumps({"output": str(out), "recommendation": assessment.recommendation, "risk": assessment.risk.score, "risk_contributions": assessment.risk.contributions, "risk_context": "advisory change score; security and release gates are separate"}, indent=2)); return 0
     if args.command == "evaluate":
         from .evaluation import run_heldout
         result = run_heldout()

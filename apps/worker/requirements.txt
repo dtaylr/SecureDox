@@ -19,7 +19,7 @@ httpx~=0.28.1
 # "not installed" error rather than crashing at import — but included so the
 # worker image can run the tesseract provider without a rebuild.
 pytesseract~=0.3.13
-pillow~=11.0.0
+pillow==13.0.0
 
 # Local workspace packages, installed with `pip install -e` by `make venv`:
 #   packages/shared/python

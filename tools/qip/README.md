@@ -18,6 +18,12 @@ python3 -m venv .venv
 
 Artifacts are `assessment.json`, `assessment.md`, `selected-tests.json`, `evidence.json`, `metrics.json`, and a SHA-256 `artifact-manifest.json`. Runtime coverage can be supplied with repeated `--runtime-artifact` options. The default operating mode is advisory; this module does not reduce mandatory test execution or change branch protection.
 
+For another repository, install the package, install TypeScript in that
+repository when analyzing JS/TS files, copy `templates/qip.config.json`, and
+run `qip analyze --repo <checkout> --base <sha> --head <sha> --config <config>`.
+The config controls test patterns, evidence roots, and expected runtime
+artifacts. Missing runtime artifacts are recorded as unavailable.
+
 ## Configuration and safety
 
 Copy `qip.config.example.json` to `qip.config.json` for local validation. Repository content is treated as untrusted data. The engine performs no shell execution from model output and has no write access outside its output directory. Exact Git revisions and configuration version are recorded in the assessment.

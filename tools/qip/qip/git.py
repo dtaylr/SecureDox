@@ -96,8 +96,8 @@ def contract_findings(repo: str, base: str, head: str) -> list[str]:
             match = re.search(r" b/(.+)$", line)
             current = match.group(1) if match else ""
         elif line.startswith(("+", "-")) and not line.startswith(("+++", "---")) and current:
-            if re.search(r"(packages/contracts|openapi|apps/api/.*/(schemas|api/))", current, re.I):
+            if re.search(r"^(packages/contracts/|apps/api/app/(schemas|api)/)|(^|/)openapi", current, re.I):
                 findings.append(f"api_contract_change:{current}")
-            if re.search(r"(alembic/versions|models|schema)", current, re.I):
+            if re.search(r"^(apps/api/alembic/versions/|apps/api/app/db/models/|packages/shared/python/.*/models/)", current, re.I):
                 findings.append(f"database_schema_change:{current}")
     return sorted(set(findings))

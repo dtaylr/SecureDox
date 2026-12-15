@@ -10,6 +10,7 @@ from .models import AnalysisRequest, EvidenceRecord, ReleaseAssessment
 from .providers import MockProvider, UnavailableProvider
 from .retrieval import ingest, retrieve
 from .risk import score
+from .evidence import inspect_artifact
 
 
 def _validate_provider_result(result, evidence: list[EvidenceRecord], tests: list[str], components: list[str]) -> None:
@@ -34,21 +35,24 @@ def run(request: AnalysisRequest, provider=None) -> ReleaseAssessment:
     contract_changes = contract_findings(request.repo, changes.base, changes.head)
     graph = dependencies(request.repo, changed_paths, changes.head)
     impacted = components(graph, changed_paths)
-    inventory, mappings = discover_tests(request.repo, graph, changes.head)
-    evidence = ingest(request.repo, changes.head)
+    inventory, mappings = discover_tests(request.repo, graph, changes.head, request.test_patterns)
+    evidence = ingest(request.repo, changes.head, request.evidence_paths)
     limitations = []
     runtime_coverage: dict[str, float] = {}
+    runtime_results: dict[str, dict] = {}
     for artifact in request.runtime_artifacts:
         candidate = Path(request.repo, artifact)
-        if candidate.is_file() and candidate.is_relative_to(Path(request.repo)):
+        if candidate.resolve().is_relative_to(Path(request.repo).resolve()) and candidate.is_file():
+            runtime_results[artifact] = inspect_artifact(candidate)
+            if runtime_results[artifact]['status'] in {'invalid', 'unavailable'}:
+                limitations.append(f'Runtime artifact invalid or unavailable: {artifact}')
+                continue
             digest = hashlib.sha256(candidate.read_bytes()).hexdigest()[:12]
             evidence.append(EvidenceRecord(id=f"runtime:{digest}", kind="runtime", source_location=artifact, source_revision=changes.head, content=candidate.read_text(errors="ignore")[:20_000], provenance="runtime"))
-            if artifact.endswith("coverage-unit.xml"):
-                import re
-                match = re.search(r"line-rate=\"([0-9.]+)\"", evidence[-1].content)
-                if match:
-                    runtime_coverage[artifact] = round(float(match.group(1)) * 100, 2)
+            if 'coverage_percent' in runtime_results[artifact]:
+                runtime_coverage[artifact] = runtime_results[artifact]['coverage_percent']
         else:
+            runtime_results[artifact] = {'status': 'unavailable'}
             limitations.append(f"Runtime artifact unavailable: {artifact}")
     historical_count = 0
     if request.historical_defects_path:
@@ -83,7 +87,7 @@ def run(request: AnalysisRequest, provider=None) -> ReleaseAssessment:
     # Precedence is explicit: unavailable analysis is never a release signal;
     # critical deterministic risk is a hold; otherwise QIP remains advisory.
     recommendation = "analysis_unavailable" if ai_status == "unavailable" else "hold" if risk.level == "critical" else "release_with_advisories" if triggers or risk.level in {"medium", "high"} else "release"
-    return ReleaseAssessment(base=changes.base, head=changes.head, config_version=request.config_version, change_set=changes, impacted_components=impacted, dependency_graph=graph, selected_tests=inventory.model_copy(update={"identifiers": selected}), test_mappings=mappings, evidence=evidence, coverage_gaps=gaps, risk=risk, policy_triggers=triggers, recommendation=recommendation, limitations=limitations, ai_status=ai_status, runtime_coverage=runtime_coverage, contract_findings=contract_changes)
+    return ReleaseAssessment(base=changes.base, head=changes.head, config_version=request.config_version, change_set=changes, impacted_components=impacted, dependency_graph=graph, selected_tests=inventory.model_copy(update={"identifiers": selected}), test_mappings=mappings, evidence=evidence, coverage_gaps=gaps, risk=risk, policy_triggers=triggers, recommendation=recommendation, limitations=limitations, ai_status=ai_status, runtime_coverage=runtime_coverage, runtime_results=runtime_results, contract_findings=contract_changes)
 
 
 def write_report(assessment: ReleaseAssessment, output_dir: str) -> Path:

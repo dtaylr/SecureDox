@@ -1,0 +1,6 @@
+{
+  "config_version": "1",
+  "test_patterns": ["test_*.py", "*.test.ts", "*.spec.ts", "*.test.tsx", "*.spec.tsx"],
+  "evidence_paths": ["README.md", "docs", "tests", "apps", "packages", "security/policies"],
+  "runtime_artifacts": ["reports/coverage-unit.xml", "reports/junit-api.xml", "reports/junit-db.xml", "reports/junit-contract.xml"]
+}

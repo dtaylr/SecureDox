@@ -1,6 +1,7 @@
 # Held-out evaluation
 
-`qip evaluate` executes independent behavioral fixtures for reverse dependency
-analysis, deterministic risk scoring, evidence-reference validation, and
-prompt-injection data handling. The fixtures are not supplied as provider
-prompt examples and do not use repository benchmark labels.
+`qip evaluate` executes nine independent behavioral fixtures for import
+resolution, risk determinism, evidence references, prompt injection handling,
+coverage interpretation, and JUnit counts. The fixtures are not supplied as
+provider prompt examples. The sample is too small to establish production
+precision, recall, or improvement percentages.

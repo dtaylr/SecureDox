@@ -4,6 +4,10 @@ import re
 import os
 import posixpath
 import subprocess
+import ast
+import json
+import shutil
+import tempfile
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -38,7 +42,8 @@ def _files(root: Path, revision: str | None = None):
 
 
 def _module(path: str) -> str:
-    return path.replace("\\", "/").rsplit(".", 1)[0]
+    path = path.replace("\\", "/")
+    return path.rsplit(".", 1)[0] if Path(path).suffix in {'.py', '.ts', '.tsx', '.js', '.jsx'} else path
 
 
 def _resolve_import(source_path: str, target: str, modules: dict[str, str]) -> str | None:
@@ -82,12 +87,50 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
     edges: list[DependencyEdge] = []
     unresolved: list[str] = []
     reverse: dict[str, set[str]] = defaultdict(set)
-    for path in files:
+    ts_files = [p for p in files if p.suffix in {'.ts', '.tsx', '.js', '.jsx'}]
+    ts_result = {'edges': [], 'unresolved': []}
+    if ts_files:
+        with tempfile.TemporaryDirectory(prefix='qip-ts-') as scratch:
+            snapshot = Path(scratch)
+            for path in ts_files:
+                target = snapshot / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_read(path, root, revision))
+            for config in root.rglob('tsconfig.json'):
+                if any(part in SKIP_DIRS for part in config.relative_to(root).parts):
+                    continue
+                target = snapshot / config.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_read(config, root, revision))
+            try:
+                compiler = root / 'node_modules' / 'typescript'
+                if not compiler.exists(): compiler = Path(__file__).resolve().parents[3] / 'node_modules' / 'typescript'
+                ts_module = str(compiler.resolve())
+                env = os.environ.copy(); env['QIP_TYPESCRIPT_PATH'] = ts_module
+                result = subprocess.run(['node', str(Path(__file__).with_name('ts_resolve.cjs')), str(snapshot)], input=json.dumps([p.relative_to(root).as_posix() for p in ts_files]), text=True, capture_output=True, check=True, env=env)
+                ts_result = json.loads(result.stdout)
+            except (OSError, subprocess.CalledProcessError, ValueError):
+                unresolved.append('TypeScript compiler unavailable')
+    for source_path, target_path in ts_result['edges']:
+        source, target = _module(source_path), _module(target_path)
+        edges.append(DependencyEdge(source=source, target=target)); reverse[target].add(source)
+    unresolved.extend(ts_result['unresolved'])
+    for path in (p for p in files if p.suffix == '.py'):
         rel = str(path.relative_to(root)).replace("\\", "/")
         text = _read(path, root, revision)
         source = _module(rel)
-        for groups in IMPORT.findall(text):
-            target = next(value for value in groups if value)
+        try:
+            tree = ast.parse(text, filename=rel)
+        except SyntaxError:
+            unresolved.append(f'{rel} -> invalid Python syntax'); continue
+        imports = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imports.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                prefix = '.' * node.level + (node.module or '')
+                imports.extend([prefix, *[prefix + ('.' if node.module else '') + alias.name for alias in node.names]] if node.level else [prefix])
+        for target in imports:
             resolved = _resolve_import(rel, target, modules)
             if resolved:
                 target_module = _module(resolved)
@@ -95,7 +138,7 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
                 reverse[target_module].add(source)
             elif target.startswith(".") or target.startswith("@/"):
                 unresolved.append(f"{rel} -> {target}")
-    changed_modules = {_module(p) for p in changed}
+    changed_modules = {_module(p) for p in changed if Path(p).suffix in {'.py', '.ts', '.tsx', '.js', '.jsx'} and _module(p) in modules}
     impacted = set(changed_modules)
     paths: list[list[str]] = []
     queue = deque((node, [node]) for node in changed_modules)
@@ -110,9 +153,11 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
     return DependencyGraph(nodes=sorted(modules), edges=edges, impacted_components=sorted(impacted), dependency_paths=paths[:100], unresolved=sorted(set(unresolved)))
 
 
-def discover_tests(repo: str, graph: DependencyGraph, revision: str | None = None) -> tuple[TestInventory, list[TestMapping]]:
+def discover_tests(repo: str, graph: DependencyGraph, revision: str | None = None, patterns: list[str] | None = None) -> tuple[TestInventory, list[TestMapping]]:
     root = Path(repo)
-    test_files = [p for p in _files(root, revision) if p.name.startswith("test_") or p.name.endswith((".test.ts", ".spec.ts", ".test.tsx", ".spec.tsx"))]
+    from fnmatch import fnmatch
+    patterns = patterns or ['test_*.py', '*.test.ts', '*.spec.ts', '*.test.tsx', '*.spec.tsx']
+    test_files = [p for p in _files(root, revision) if any(fnmatch(p.name, pattern) for pattern in patterns)]
     identifiers: list[str] = []
     mappings: list[TestMapping] = []
     impacted = set(graph.impacted_components)
@@ -124,12 +169,11 @@ def discover_tests(repo: str, graph: DependencyGraph, revision: str | None = Non
         names = names or [path.stem]
         for name in names:
             test_id = f"{rel}::{name}"; identifiers.append(test_id)
-            related = [component for component in impacted if component.split("/")[-1] in text or component.rsplit("/", 1)[-1] in text]
+            test_module = _module(rel)
+            related = [component for component in impacted if test_module == component or any(edge.source == test_module and edge.target == component for edge in graph.edges)]
             if related:
                 for component in related:
                     mappings.append(TestMapping(test_id=test_id, component=component, relationship="observed", evidence_ids=[f"test:{rel}"]))
-            elif any(part in rel for part in ("api", "security", "db", "ocr", "e2e")):
-                mappings.append(TestMapping(test_id=test_id, component="/".join(rel.split("/")[:2]), relationship="inferred", evidence_ids=[f"test:{rel}"]))
     selected = sorted({m.test_id for m in mappings})
     return TestInventory(identifiers=sorted(identifiers), files=sorted(str(p.relative_to(root)) for p in test_files)), mappings
 

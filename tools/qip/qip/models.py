@@ -28,6 +28,8 @@ class AnalysisRequest(StrictModel):
     output_dir: str = "qip-report"
     runtime_artifacts: list[str] = Field(default_factory=list)
     historical_defects_path: str | None = None
+    test_patterns: list[str] = Field(default_factory=lambda: ['test_*.py', '*.test.ts', '*.spec.ts', '*.test.tsx', '*.spec.tsx'])
+    evidence_paths: list[str] = Field(default_factory=lambda: ['README.md', 'docs', 'tests', 'apps', 'packages', 'security/policies'])
 
 
 class ChangedSymbol(StrictModel):
@@ -137,6 +139,7 @@ class ReleaseAssessment(StrictModel):
     limitations: list[str]
     ai_status: Literal["disabled", "mock", "unavailable", "live"] = "disabled"
     runtime_coverage: dict[str, float] = Field(default_factory=dict)
+    runtime_results: dict[str, dict] = Field(default_factory=dict)
     contract_findings: list[str] = Field(default_factory=list)
     artifact_fingerprint: str | None = None
 

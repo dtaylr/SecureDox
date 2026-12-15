@@ -20,12 +20,21 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install QIP
-        run: python -m pip install -e tools/qip
+        run: python -m pip install -e 'tools/qip[dev]'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Install compiler for static import resolution
+        run: yarn install --frozen-lockfile
+      - name: Verify QIP
+        run: |
+          python -m pytest tools/qip/tests -q
+          qip evaluate
       - name: Analyze exact pull request revisions
         env:
           QIP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           QIP_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --output-dir qip-report
+        run: qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --config tools/qip/templates/qip.config.json --output-dir qip-report
       - name: Upload QIP advisory artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

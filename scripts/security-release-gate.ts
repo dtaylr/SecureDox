@@ -52,17 +52,20 @@ function requireFile(name: string, path: string): GateResult {
 
 function assertNoCriticalTrivyFindings(name: string, path: string): GateResult {
   const report = JSON.parse(readFileSync(path, "utf8")) as {
-    Results?: Array<{ Vulnerabilities?: Array<{ Severity?: string }> }>;
+    Results?: Array<{ Target?: string; Vulnerabilities?: Array<{ Severity?: string; VulnerabilityID?: string; PkgName?: string; InstalledVersion?: string; FixedVersion?: string }> }>;
   };
-  const findings =
-    report.Results?.flatMap((result) => result.Vulnerabilities ?? []).filter(
-      (finding) => ["CRITICAL"].includes(finding.Severity ?? ""),
-    ) ?? [];
+  const findings = report.Results?.flatMap((result) =>
+    (result.Vulnerabilities ?? [])
+      .filter((finding) => finding.Severity === "CRITICAL")
+      .map((finding) => ({ ...finding, target: result.Target ?? "unknown target" })),
+  ) ?? [];
   if (findings.length > 0) {
     return {
       name,
       passed: false,
-      reason: `${findings.length} critical findings`,
+      reason: `${findings.length} critical findings: ${findings.slice(0, 20).map((finding) =>
+        `${finding.VulnerabilityID ?? "unknown ID"} ${finding.PkgName ?? "unknown package"} ${finding.InstalledVersion ?? "?"} -> ${finding.FixedVersion || "no listed fix"} [${finding.target}]`,
+      ).join("; ")}${findings.length > 20 ? "; see full report for remaining findings" : ""}`,
     };
   }
   return { name, passed: true };

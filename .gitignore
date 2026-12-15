@@ -55,3 +55,11 @@ storage/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+.codex/
+!.codex/
+!.codex/agents/
+!.codex/agents/*.toml
+.claude/
+MEMORY.md
+SKILL.md

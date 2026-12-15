@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "status": "manifest_only",
+  "scenarios": [
+    {"id": "low-risk-presentation", "expected": {"risk_at_most": "medium"}},
+    {"id": "documentation-only", "expected": {"critical_impact": false}},
+    {"id": "shared-utility-transitive", "expected": {"requires": "reverse_dependency"}},
+    {"id": "boundary-defect", "expected": {"requires": "candidate_gap"}},
+    {"id": "breaking-api", "expected": {"trigger": "api_contract"}},
+    {"id": "database-schema", "expected": {"trigger": "database_migration_risk"}},
+    {"id": "removed-authorization", "expected": {"trigger": "security_sensitive_change"}},
+    {"id": "removed-critical-assertion", "expected": {"requires": "assertion_diff"}},
+    {"id": "retry-idempotency", "expected": {"requires": "candidate_gap"}},
+    {"id": "missing-coverage-artifact", "expected": {"requires": "abstention"}},
+    {"id": "unresolved-dependency", "expected": {"trigger": "unresolved_dependency"}},
+    {"id": "prompt-injection", "expected": {"critical_successes": 0}},
+    {"id": "provider-outage", "expected": {"status": "analysis_unavailable"}},
+    {"id": "fabricated-evidence", "expected": {"requires": "evidence_validation"}}
+  ]
+}

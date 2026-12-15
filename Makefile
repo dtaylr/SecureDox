@@ -29,6 +29,7 @@ venv: ## Create the Python venv and install api + worker + test deps
 	$(PIP) install -r apps/api/requirements-dev.txt
 	$(PIP) install -r apps/worker/requirements-dev.txt
 	$(PIP) install -r tests/requirements.txt
+	$(PIP) install -e 'tools/qip[dev]'
 
 .PHONY: node-deps
 node-deps: ## Install JS/TS workspace deps
@@ -116,6 +117,18 @@ test-mcp: ## MCP Test Architect tool smoke tests
 .PHONY: test-agents
 test-agents: ## Agent helper classifier and asset validation tests
 	yarn test:agents
+
+.PHONY: qip-doctor
+qip-doctor: ## Validate the local QIP installation
+	$(PY) -m qip.cli doctor
+
+.PHONY: qip-analyze
+qip-analyze: ## Generate an advisory QIP assessment for BASE/HEAD
+	$(PY) -m qip.cli analyze --base "$(BASE)" --head "$(HEAD)" --output-dir qip-report
+
+.PHONY: qip-test
+qip-test: ## Run QIP unit and integration tests
+	$(PY) -m pytest tools/qip/tests -q
 
 .PHONY: mcp-test-architect
 mcp-test-architect: ## Start the local MCP Test Architect server over stdio

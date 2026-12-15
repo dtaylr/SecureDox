@@ -1,0 +1,9 @@
+{
+  "base": "",
+  "head": "HEAD",
+  "repo": ".",
+  "config_version": "1",
+  "ai_enabled": false,
+  "retrieval_enabled": true,
+  "output_dir": "qip-report"
+}

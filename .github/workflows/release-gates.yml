@@ -28,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -44,6 +46,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
+          .venv/bin/pip install -e 'tools/qip[dev]'
 
       - name: Generate stack-independent evidence
         continue-on-error: true
@@ -62,7 +65,17 @@ jobs:
           run_evidence .venv/bin/python -m pytest tests/architecture -v --junitxml=reports/junit-architecture.xml
           run_evidence yarn test:mcp
           run_evidence yarn test:agents
+          run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml
+          run_evidence .venv/bin/qip evaluate
           exit "$status"
+
+      - name: QIP shadow assessment (advisory)
+        if: always()
+        continue-on-error: true
+        env:
+          QIP_BASE: ${{ github.event.pull_request.base.sha }}
+          QIP_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: .venv/bin/qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --config tools/qip/templates/qip.config.json --output-dir reports/qip-shadow
 
       - name: Release readiness scorecard (advisory)
         run: yarn gate:release --no-fail
@@ -84,6 +97,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -124,6 +139,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
+          .venv/bin/pip install -e 'tools/qip[dev]'
           # make sast resolves the CA bundle through the venv interpreter.
           # Semgrep is pinned to match security-gates.yml — an unpinned bump
           # can add rules and turn a clean commit into a SAST blocker.
@@ -163,7 +179,17 @@ jobs:
           run_evidence yarn test:agents
           run_evidence yarn test:e2e
           run_evidence yarn test:security
+          run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml
+          run_evidence .venv/bin/qip evaluate
           exit "$status"
+
+      - name: QIP shadow assessment (advisory)
+        if: always()
+        continue-on-error: true
+        env:
+          QIP_BASE: ${{ github.event.before }}
+          QIP_HEAD: ${{ github.sha }}
+        run: .venv/bin/qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --config tools/qip/templates/qip.config.json --output-dir reports/qip-shadow
 
       - name: Release readiness scorecard
         run: yarn gate:release

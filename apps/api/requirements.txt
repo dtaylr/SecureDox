@@ -18,7 +18,7 @@ alembic~=1.14.0
 redis~=5.2.1
 
 # Auth
-pyjwt==2.14.0
+pyjwt==2.15.1
 
 # Observability
 structlog~=24.4.0

@@ -7,7 +7,7 @@ security gates, release-readiness logic, observability, infrastructure assets,
 MCP tooling, and agent helpers that helps QA what must be verified as code
 changes quickly.
 
-## What This Project Demonstrates
+## What This Project Contains
 
 - End-to-end product thinking: login, upload, OCR stub, review, submit, audit.
 - SDET architecture: API, DB, E2E, security, OCR, and contract test layers.

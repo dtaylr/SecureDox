@@ -200,6 +200,13 @@ jobs:
       - name: Release readiness scorecard
         run: yarn gate:release
 
+      # The merge gate's tier policy applied to every area, not only the ones
+      # a PR touched. Runs even when the scorecard fails, so the release
+      # summary always shows which P0/P1 areas are failing or unproven.
+      - name: Release tier policy
+        if: ${{ !cancelled() }}
+        run: yarn -s gate:tiers evaluate --all --output reports/release-tier-policy.json
+
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f infra/docker/docker-compose.yml --env-file .env logs --tail=200

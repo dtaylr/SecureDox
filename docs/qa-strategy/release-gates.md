@@ -75,3 +75,115 @@ The JSON includes:
 - `blockers`
 - `warnings`
 - `evidence`
+
+The scorecard reads its thresholds from `release_thresholds` in
+`security/policies/risk-model.yml`. A `GATE_*` environment variable still
+overrides the file for one run.
+
+## Merge Gate (Tier Policy)
+
+The merge gate blocks a pull request into `main` when it would break a P0
+area. It is driven by one file, `security/policies/risk-model.yml`:
+
+- `risk_tiers` puts every area in P0, P1 or P2.
+- `tier_policy` says what a failure or missing evidence means in each tier.
+- `areas` lists, per area, the paths that trigger it and the evidence that
+  proves it.
+- `merge_gate` lists the runtime and gate paths and the waiver limit.
+
+### Cases and conditions
+
+| Case                                             | P0          | P1                 | P2     |
+| ------------------------------------------------ | ----------- | ------------------ | ------ |
+| Evidence passes                                  | pass        | pass               | pass   |
+| A required test fails                            | block       | block              | warn   |
+| Evidence missing, or every matching test skipped | block       | warn               | ignore |
+| Valid waiver in `waivers.yml`                    | not allowed | block becomes warn | n/a    |
+
+When an area applies to a PR:
+
+- A P1 or P2 area applies when the PR changes one of its own paths.
+- Every P0 area applies when the PR changes any runtime path (`apps/api`,
+  `apps/worker`, `apps/web`, shared packages, `infra/docker`). P0 behaviour
+  lives in shared code, so a change anywhere in the runtime can break it.
+- Every P0 area also applies when the PR changes the gate itself (policy,
+  gate scripts, gate workflows, ruleset, `package.json`).
+- If the diff cannot be computed, every area applies (fail closed).
+- A PR that touches no area (for example docs only) passes without starting
+  the stack.
+
+Other rules:
+
+- A test selector that matches no test, or only skipped tests, counts as
+  missing evidence. A suite that skipped because the API was down can never
+  pass a P0 area.
+- Failing tests that no area claims are listed as warnings, so a failure is
+  never hidden because nobody mapped it.
+- An unreadable policy or waivers file fails the gate.
+- The policy loader refuses a `tier_policy.P0` that is not
+  `block / block / not waivable`. Weakening P0 means changing the code and
+  its tests, not one line of YAML.
+
+### Waivers
+
+`security/policies/waivers.yml` holds release exceptions. A waiver needs an
+area in a waivable tier, a reason, an https issue link, an owner, and an
+`expires` date no more than `merge_gate.max_waiver_days` (30) ahead. An
+invalid or expired waiver is ignored and the gate says why.
+
+### Where it runs
+
+| Workflow             | Event              | What it does                                                                      |
+| -------------------- | ------------------ | --------------------------------------------------------------------------------- |
+| `merge-gate.yml`     | pull request       | plan, start the stack if needed, evaluate; job `merge gate` is the required check |
+| `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard               |
+| `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks     |
+
+Run it locally against reports you already have:
+
+```bash
+yarn test:gates
+yarn gate:tiers plan --base origin/main --head HEAD
+yarn gate:tiers evaluate --base origin/main --head HEAD --no-fail
+yarn gate:tiers evaluate --all --no-fail     # release view, every area
+```
+
+### Making it required
+
+Branch protection is defined in `.github/rulesets/main.json`. It requires a
+pull request into `main`, blocks force pushes and branch deletion, and
+requires these checks to pass on an up-to-date branch:
+
+- `merge gate`
+- `static security gates`
+- `container image scan`
+- `release security policy`
+- `platform and iac checks`
+
+`yarn test:gates` checks that every required check is a real job name, so a
+renamed job cannot leave PRs waiting on a check that never reports.
+
+To go live:
+
+1. Merge the PR that adds the gate. Its own `merge gate` check is not yet
+   required, so it can merge even while red.
+2. Confirm the `merge gate` job is green on a fresh PR. While the P0 suites
+   fail on `main`, every runtime PR will be blocked.
+3. Sign in with `gh auth login` (admin on the repository).
+4. Dry run: `scripts/gates/apply-main-ruleset.sh`
+5. Apply: `scripts/gates/apply-main-ruleset.sh --apply`
+
+To roll back, set the ruleset to Disabled under Settings > Rules > Rulesets.
+
+### Known limits
+
+- The policy and the workflow are read from the PR's own branch. A PR can
+  edit them, and that edit is visible in review, but with no required
+  approver nothing stops it. Add CODEOWNERS for `.github/`,
+  `security/policies/` and `scripts/gates/` with a required review once there
+  is a second maintainer.
+- `worker_retries`, `visual_regression`, `exploratory_edge_cases` and
+  `extended_chaos` have no automated evidence yet, and
+  `performance_regression` evidence is not produced in CI. They report
+  "missing", which their tier turns into a warning or nothing.
+- `cross_browser_smoke` runs chromium only.

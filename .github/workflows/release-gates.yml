@@ -115,8 +115,15 @@ jobs:
           GITLEAKS_VERSION: "8.30.1"
           SYFT_VERSION: "v1.51.0"
           TRIVY_VERSION: "v0.70.0"
+          SEMGREP_VERSION: "1.172.0"
         run: |
           set -euo pipefail
+          # make sast invokes a bare `semgrep`, so it must be on PATH, exactly
+          # as security-gates.yml installs it. Installing it only into .venv
+          # left it off PATH and the step died with "semgrep: command not
+          # found" (exit 127).
+          python -m pip install --upgrade pip
+          python -m pip install "semgrep==${SEMGREP_VERSION}"
           # gitleaks removed install.sh from the repo; master/ and main/ both
           # 404. Fetch the pinned release tarball instead.
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
@@ -129,6 +136,7 @@ jobs:
           gitleaks version
           syft version
           trivy --version
+          semgrep --version
 
       - name: Install dependencies
         run: |
@@ -141,9 +149,7 @@ jobs:
           .venv/bin/pip install -r tests/requirements.txt
           .venv/bin/pip install -e 'tools/qip[dev]'
           # make sast resolves the CA bundle through the venv interpreter.
-          # Semgrep is pinned to match security-gates.yml — an unpinned bump
-          # can add rules and turn a clean commit into a SAST blocker.
-          .venv/bin/pip install "semgrep==1.172.0" certifi
+          .venv/bin/pip install certifi
 
       - name: Static security evidence
         run: |

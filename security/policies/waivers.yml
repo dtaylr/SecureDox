@@ -1,0 +1,26 @@
+version: 1
+
+# Release exceptions read by scripts/gates/tier-gate.ts.
+#
+# A waiver turns a "block" into a "warning" for one area. It is honoured only
+# when every rule below holds; otherwise the gate ignores it and says why.
+#
+#   - area      names an area in risk-model.yml whose tier is waivable
+#               (P0 is never waivable: tenant isolation, audit integrity and
+#               the rest of P0 cannot be waived for production)
+#   - reason    says what is accepted and why
+#   - issue     links the tracking issue (https URL)
+#   - owner     names the person or team accountable for the fix
+#   - expires   is an ISO date (YYYY-MM-DD), not in the past, and at most
+#               merge_gate.max_waiver_days ahead of the day the gate runs
+#
+# Example:
+#
+#   waivers:
+#     - area: performance_regression
+#       reason: k6 summary is not produced in CI until the perf lane lands.
+#       issue: https://github.com/dtaylr/SecureDox/issues/0
+#       owner: platform-sre
+#       expires: 2027-01-15
+
+waivers: []

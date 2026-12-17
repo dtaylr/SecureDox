@@ -1,6 +1,13 @@
 version: 1
 name: securedox-risk-model
 
+# This file is the single source of truth for release risk. It is read by:
+#   - scripts/gates/tier-gate.ts        (merge gate on PRs, release tier check on main)
+#   - scripts/release-readiness.ts      (release_thresholds)
+#   - scripts/security-release-gate.ts  (release_thresholds)
+# tests/gates/tier-gate.test.ts checks this file against the branch ruleset in
+# .github/rulesets/main.json, so the two cannot drift apart silently.
+
 risk_tiers:
   P0:
     description: Blocks release when failing or missing.
@@ -35,3 +42,251 @@ release_thresholds:
   max_critical_dependency_vulns: 0
   max_critical_container_vulns: 0
   secrets_allowed: 0
+
+# ---------------------------------------------------------------------------
+# Tier policy: what a result means for each tier.
+#
+#   on_fail     evidence exists and at least one required test failed
+#   on_missing  evidence is absent, or every matching test was skipped
+#   waivable    whether an entry in waivers.yml can turn a block into a warning
+#
+# Values: block | warn | ignore
+# ---------------------------------------------------------------------------
+tier_policy:
+  P0:
+    on_fail: block
+    on_missing: block
+    waivable: false
+  P1:
+    on_fail: block
+    on_missing: warn
+    waivable: true
+  P2:
+    on_fail: warn
+    on_missing: ignore
+    waivable: true
+
+# ---------------------------------------------------------------------------
+# When an area applies to a pull request.
+#
+# An area applies when a changed file matches one of its own paths. Every P0
+# area also applies when a changed file matches runtime_paths: P0 behaviour
+# lives in shared code, so a change anywhere in the runtime can break it.
+# A change to the gate itself (policy, scripts, workflow) also applies every
+# P0 area, so the gate cannot be weakened by a PR that skips its own checks.
+#
+# The release lane on main evaluates every area, whatever changed.
+# ---------------------------------------------------------------------------
+merge_gate:
+  max_waiver_days: 30
+  runtime_paths:
+    - apps/api/**
+    - apps/worker/**
+    - apps/web/**
+    - packages/shared/**
+    - packages/observability/**
+    - packages/contracts/**
+    - packages/security-policies/**
+    - infra/docker/**
+  gate_paths:
+    - security/policies/**
+    - scripts/gates/**
+    - scripts/release-readiness.ts
+    - scripts/security-release-gate.ts
+    - .github/workflows/merge-gate.yml
+    - .github/workflows/security-gates.yml
+    - .github/workflows/release-gates.yml
+    - .github/rulesets/**
+    - package.json
+
+# ---------------------------------------------------------------------------
+# Areas: what changes trigger each area and what evidence proves it.
+#
+# Evidence kinds:
+#   junit        A JUnit XML report. Each entry in `tests` must match at least
+#                one test that actually ran (classname.name substring). A
+#                match where every test was skipped counts as missing, never
+#                as passed.
+#   playwright   A Playwright JSON report. Each entry in `specs` must match a
+#                spec file that ran at least one test.
+#   performance  The k6 summary, compared with release_thresholds.
+#   required_check
+#                Enforced by another required status check (see the ruleset).
+#                The merge gate records it; branch protection enforces it.
+#
+# An area with no evidence entries has no automated proof yet. It reports
+# "missing", which its tier policy turns into a block, warning or nothing.
+# ---------------------------------------------------------------------------
+areas:
+  authentication:
+    owner: AppSec
+    paths:
+      - apps/api/app/core/security.py
+      - apps/api/app/core/config.py
+      - apps/api/app/api/deps.py
+      - apps/api/app/api/v1/auth.py
+      - tests/security/**
+    evidence:
+      - kind: junit
+        report: reports/junit-security.xml
+        tests: [test_authentication]
+      - kind: junit
+        report: reports/junit-api.xml
+        tests: [test_post_documents_rejects_unauthenticated_user]
+      - kind: playwright
+        report: tests/reports/security-playwright-results.json
+        specs: [auth.spec.ts]
+
+  tenant_isolation:
+    owner: AppSec
+    paths:
+      - apps/api/app/models/tenant.py
+      - apps/api/app/api/**
+      - apps/api/app/services/**
+      - apps/api/app/db/**
+      - tests/api/test_document_boundaries.py
+      - tests/security/specs/authorization-idor.spec.ts
+    evidence:
+      - kind: playwright
+        report: tests/reports/security-playwright-results.json
+        specs: [authorization-idor.spec.ts]
+      - kind: junit
+        report: reports/junit-api.xml
+        tests:
+          - test_get_document_enforces_ownership
+          - test_get_audit_logs_returns_authorized_records_only
+
+  critical_path_intake:
+    owner: QA/SDET
+    paths:
+      - apps/api/app/api/v1/documents.py
+      - apps/api/app/services/**
+      - apps/worker/**
+      - apps/web/**
+      - infra/docker/**
+      - tests/api/**
+      - tests/e2e/**
+      - tests/security/specs/upload-validation.spec.ts
+    evidence:
+      - kind: junit
+        report: reports/junit-api.xml
+        tests:
+          - test_user_can_upload_process_review_and_submit
+          - test_post_documents_accepts_valid_upload
+          - test_post_document_submit_prevents_duplicate_submit
+      - kind: playwright
+        report: tests/reports/playwright-results.json
+        specs: [intake-smoke.spec.ts]
+      - kind: playwright
+        report: tests/reports/security-playwright-results.json
+        specs: [upload-validation.spec.ts]
+
+  audit_integrity:
+    owner: Backend/DB
+    paths:
+      - apps/api/app/services/audit.py
+      - apps/api/app/models/audit.py
+      - apps/api/app/api/v1/audit_logs.py
+      - apps/api/alembic/**
+      - tests/db/**
+      - tests/helpers/audit_log.py
+      - tests/security/specs/log-redaction.spec.ts
+    evidence:
+      - kind: junit
+        report: reports/junit-db.xml
+        tests: [test_audit_log_exists_for_every_state_transition]
+      - kind: junit
+        report: reports/junit-ocr.xml
+        tests: [test_ocr_result_is_stored_and_audit_tracks_lifecycle]
+      - kind: playwright
+        report: tests/reports/security-playwright-results.json
+        specs: [log-redaction.spec.ts]
+
+  secret_scanning:
+    owner: AppSec
+    paths: []
+    evidence:
+      - kind: required_check
+        check: static security gates
+      - kind: required_check
+        check: release security policy
+
+  critical_vulnerabilities:
+    owner: AppSec
+    paths: []
+    evidence:
+      - kind: required_check
+        check: static security gates
+      - kind: required_check
+        check: container image scan
+      - kind: required_check
+        check: release security policy
+
+  sbom:
+    owner: AppSec
+    paths: []
+    evidence:
+      - kind: required_check
+        check: release security policy
+
+  broader_document_coverage:
+    owner: QA/SDET
+    paths:
+      - apps/worker/worker/ocr/**
+      - apps/worker/worker/rules/**
+      - tests/ocr/**
+      - tests/fixtures/**
+    evidence:
+      - kind: junit
+        report: reports/junit-ocr.xml
+        tests: [tests.ocr.test_ocr_validation]
+
+  worker_retries:
+    owner: Platform/SRE
+    # No suite exercises retry behaviour yet. Until one exists this area
+    # reports "missing" on every worker change (a warning under P1 policy).
+    paths:
+      - apps/worker/worker/processor.py
+      - apps/worker/worker/main.py
+      - apps/api/app/services/queue.py
+    evidence: []
+
+  cross_browser_smoke:
+    owner: QA/SDET
+    # Playwright runs chromium only today, so this proves single-browser
+    # smoke, not cross-browser coverage.
+    paths:
+      - apps/web/**
+      - tests/e2e/**
+    evidence:
+      - kind: playwright
+        report: tests/reports/playwright-results.json
+        specs: [intake-smoke.spec.ts]
+
+  performance_regression:
+    owner: Platform/SRE
+    # The k6 summary is not produced in CI yet, so this reports "missing".
+    paths:
+      - apps/api/**
+      - apps/worker/**
+      - infra/docker/**
+    evidence:
+      - kind: performance
+        report: reports/performance-summary.json
+
+  visual_regression:
+    owner: QA/SDET
+    paths:
+      - apps/web/**
+    evidence: []
+
+  exploratory_edge_cases:
+    owner: QA/SDET
+    paths: []
+    evidence: []
+
+  extended_chaos:
+    owner: Platform/SRE
+    paths:
+      - tests/chaos/**
+    evidence: []

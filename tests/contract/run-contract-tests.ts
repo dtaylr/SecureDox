@@ -1,4 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runConsumerContractTests } from "./document-api.consumer.test.js";
 import { runProviderContractTests } from "./document-api.provider.test.js";
 
@@ -53,9 +55,10 @@ function writeJunit(results: ContractResult[]): void {
     })
     .join("");
 
-  mkdirSync("reports", { recursive: true });
+  const reportPath = fileURLToPath(new URL("../../reports/junit-contract.xml", import.meta.url));
+  mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(
-    "reports/junit-contract.xml",
+    reportPath,
     `<testsuite name="securedox-contract" tests="${results.length}" failures="${failures.length}">${casesXml}</testsuite>\n`
   );
 }

@@ -283,17 +283,49 @@ function readPlaywright(path: string): TestSummary {
 }
 
 function specStatus(path: string, specNamePart: string): "passed" | "failed" | "missing" {
-  const report = readJson<{ suites?: unknown[] }>(path);
+  type PlaywrightSpec = {
+    title?: string;
+    ok?: boolean;
+    tests?: Array<{ results?: Array<{ status?: string }> }>;
+  };
+  type PlaywrightSuite = {
+    title?: string;
+    ok?: boolean;
+    specs?: PlaywrightSpec[];
+    suites?: PlaywrightSuite[];
+  };
+
+  const report = readJson<{ suites?: PlaywrightSuite[] }>(path);
   if (!report) {
     return "missing";
   }
-  const specs = JSON.stringify(report)
-    .split('"title"')
-    .filter((chunk) => chunk.includes(specNamePart));
-  if (specs.length === 0) {
+
+  const matched: PlaywrightSpec[] = [];
+  const visitSuite = (suite: PlaywrightSuite): void => {
+    for (const spec of suite.specs ?? []) {
+      if (spec.title?.includes(specNamePart) || suite.title?.includes(specNamePart)) {
+        matched.push(spec);
+      }
+    }
+    for (const child of suite.suites ?? []) {
+      visitSuite(child);
+    }
+  };
+  for (const suite of report.suites ?? []) {
+    visitSuite(suite);
+  }
+
+  if (matched.length === 0) {
     return "missing";
   }
-  return specs.some((chunk) => chunk.includes('"unexpected"') || chunk.includes('"failed"'))
+  return matched.some((spec) =>
+    spec.ok === false ||
+    spec.tests?.some((test) =>
+      test.results?.some((result) =>
+        result.status !== "passed" && result.status !== "skipped"
+      )
+    )
+  )
     ? "failed"
     : "passed";
 }

@@ -2,7 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runConsumerContractTests } from "./document-api.consumer.test.js";
-import { runProviderContractTests } from "./document-api.provider.test.js";
+import {
+  runPactVerification,
+  runProviderContractTests
+} from "./document-api.provider.test.js";
 
 type ContractCase = {
   name: string;
@@ -23,6 +26,10 @@ const cases: ContractCase[] = [
   {
     name: "document-api provider contract",
     run: runProviderContractTests
+  },
+  {
+    name: "document-api pact verification",
+    run: runPactVerification
   }
 ];
 

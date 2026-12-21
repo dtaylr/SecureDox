@@ -72,6 +72,22 @@ def test_invalid_tokens_are_rejected(case: str, token: object) -> None:
         decode_token(token())  # type: ignore[operator]
 
 
+@pytest.mark.parametrize("skew", [1, 5, 25])
+def test_small_clock_skew_between_issuer_and_verifier_is_tolerated(skew: int) -> None:
+    """Regression: nbf/iat a moment in the verifier's future gave a 401 after login."""
+    ahead = int(time.time()) + skew
+
+    principal = decode_token(_token(_claims(iat=ahead, nbf=ahead)))
+
+    assert principal.tenant_id == "acme-lending"
+
+
+def test_expiry_is_enforced_beyond_the_skew_allowance() -> None:
+    now = int(time.time())
+    with pytest.raises(UnauthorizedError):
+        decode_token(_token(_claims(iat=now - 600, nbf=now - 600, exp=now - 31)))
+
+
 def test_alg_none_is_rejected() -> None:
     """The classic bypass: an unsigned token that names its own algorithm."""
     unsigned = jwt.encode(_claims(), key="", algorithm="none")

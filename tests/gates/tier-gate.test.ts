@@ -118,6 +118,32 @@ function playwright(specs: Array<[string, string]>): string {
   });
 }
 
+/** One spec file, with a test result per Playwright project (browser). */
+function playwrightProjects(
+  file: string,
+  results: Array<[string, string]>,
+): string {
+  return JSON.stringify({
+    suites: [
+      {
+        title: file,
+        file,
+        specs: [
+          {
+            title: "spec",
+            file,
+            tests: results.map(([projectName, status]) => ({
+              projectName,
+              status,
+            })),
+          },
+        ],
+        suites: [],
+      },
+    ],
+  });
+}
+
 function evidenceRoot(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "tier-gate-"));
   for (const [path, content] of Object.entries(files)) {
@@ -417,6 +443,72 @@ describe("P0: must not fail, cannot be waived", () => {
       ["apps/api/auth.py"],
     );
     assert.equal(area(flaky, "auth").status, "passed");
+  });
+
+  test("with projects, a spec must pass in every named browser", () => {
+    const browsers = parseRiskPolicy(
+      POLICY_YAML.replace(
+        "specs: [auth.spec.ts] }",
+        "specs: [auth.spec.ts], projects: [chromium, firefox, webkit] }",
+      ),
+    );
+    const allPass = run(
+      {
+        ...PASSING_P0,
+        "tests/reports/security.json": playwrightProjects("auth.spec.ts", [
+          ["chromium", "expected"],
+          ["firefox", "expected"],
+          ["webkit", "flaky"],
+        ]),
+      },
+      ["apps/api/auth.py"],
+      { policy: browsers },
+    );
+    assert.equal(area(allPass, "auth").status, "passed");
+
+    const webkitNeverRan = run(
+      {
+        ...PASSING_P0,
+        "tests/reports/security.json": playwrightProjects("auth.spec.ts", [
+          ["chromium", "expected"],
+          ["firefox", "expected"],
+        ]),
+      },
+      ["apps/api/auth.py"],
+      { policy: browsers },
+    );
+    assert.equal(area(webkitNeverRan, "auth").status, "missing");
+    assert.match(
+      webkitNeverRan.blockers.join("\n"),
+      /no test matches "auth\.spec\.ts \[webkit\]"/,
+    );
+
+    const firefoxFails = run(
+      {
+        ...PASSING_P0,
+        "tests/reports/security.json": playwrightProjects("auth.spec.ts", [
+          ["chromium", "expected"],
+          ["firefox", "unexpected"],
+          ["webkit", "expected"],
+        ]),
+      },
+      ["apps/api/auth.py"],
+      { policy: browsers },
+    );
+    assert.equal(area(firefoxFails, "auth").status, "failed");
+  });
+
+  test("an empty projects list is a policy error", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace(
+            "specs: [auth.spec.ts] }",
+            "specs: [auth.spec.ts], projects: [] }",
+          ),
+        ),
+      /projects, when given, must be a non-empty list/,
+    );
   });
 
   test("a P0 waiver is ignored and the failure still blocks", () => {

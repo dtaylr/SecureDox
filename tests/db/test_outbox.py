@@ -30,7 +30,8 @@ def test_upload_stages_one_outbox_message_and_publishes_it(admin_api: ApiClient)
 
     message = messages[0]
     assert message["tenant_id"] == "acme-lending"
-    assert message["published_at"] >= message["created_at"]
+    # Same (database) clock for both; allow for a VM clock step, not minutes.
+    assert abs((message["published_at"] - message["created_at"]).total_seconds()) < 30
     assert json.loads(message["payload"])["document_id"] == document_id
     # The worker received the job: the document moved on through the pipeline.
     wait_for_review_required(admin_api, document_id)

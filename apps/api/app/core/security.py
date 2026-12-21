@@ -96,6 +96,8 @@ def decode_token(token: str) -> Principal:
             # A list with exactly one entry — never `claims["alg"]`.
             algorithms=[settings.auth_jwt_algorithm],
             issuer=settings.auth_jwt_issuer,
+            # Applies to exp, nbf and iat alike: clocks across instances drift.
+            leeway=settings.auth_clock_skew_seconds,
             options={"require": ["exp", "iat", "sub", "iss"], "verify_exp": True},
         )
     except jwt.PyJWTError as exc:

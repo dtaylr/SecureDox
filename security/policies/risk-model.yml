@@ -24,6 +24,7 @@ risk_tiers:
     areas:
       - broader_document_coverage
       - worker_retries
+      - api_contract
       - cross_browser_smoke
       - performance_regression
   P2:
@@ -270,10 +271,27 @@ areas:
         report: reports/junit-db.xml
         tests: [test_upload_stages_one_outbox_message_and_publishes_it]
 
+  api_contract:
+    owner: QA/SDET
+    # The web app's pact replayed against the live API: every field the
+    # consumer relies on must exist with the same JSON type.
+    paths:
+      - apps/api/app/schemas/**
+      - apps/api/app/api/**
+      - packages/contracts/**
+      - apps/web/src/**
+      - tests/contract/**
+    evidence:
+      - kind: junit
+        report: reports/junit-contract.xml
+        tests:
+          - document-api consumer contract
+          - document-api provider contract
+          - document-api pact verification
+
   cross_browser_smoke:
     owner: QA/SDET
-    # Playwright runs chromium only today, so this proves single-browser
-    # smoke, not cross-browser coverage.
+    # The smoke spec must pass in each engine, not just run somewhere.
     paths:
       - apps/web/**
       - tests/e2e/**
@@ -281,14 +299,18 @@ areas:
       - kind: playwright
         report: tests/reports/playwright-results.json
         specs: [intake-smoke.spec.ts]
+        projects: [chromium, firefox, webkit]
 
   performance_regression:
     owner: Platform/SRE
-    # The k6 summary is not produced in CI yet, so this reports "missing".
+    # scripts/run-performance.sh writes the k6 summary: the smoke profile on
+    # PRs that need the stack, the load profile in the release lane.
     paths:
       - apps/api/**
       - apps/worker/**
       - infra/docker/**
+      - tests/performance/**
+      - scripts/run-performance.sh
     evidence:
       - kind: performance
         report: reports/performance-summary.json

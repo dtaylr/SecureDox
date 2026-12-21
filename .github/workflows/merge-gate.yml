@@ -131,7 +131,7 @@ jobs:
           mkdir -p reports tests/reports
           cp .env.example .env
           yarn install --frozen-lockfile
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox webkit
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
@@ -162,7 +162,9 @@ jobs:
           run_evidence .venv/bin/python -m pytest tests/security -v --junitxml=reports/junit-security.xml
           run_evidence .venv/bin/python -m pytest tests/ocr -v --junitxml=reports/junit-ocr.xml
           run_evidence yarn test:security
+          run_evidence yarn test:contract
           run_evidence yarn test:e2e
+          run_evidence ./scripts/run-performance.sh smoke
           exit "$status"
 
       - name: Capture stack logs

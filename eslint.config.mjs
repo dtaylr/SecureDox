@@ -44,6 +44,13 @@ export default tseslint.config(
     },
   },
   {
+    // k6 scripts run in k6's own JavaScript runtime, which injects these.
+    files: ["tests/performance/k6/**/*.js"],
+    languageOptions: {
+      globals: { __ENV: "readonly", __VU: "readonly", __ITER: "readonly" },
+    },
+  },
+  {
     // CommonJS files (e.g. the QIP TypeScript resolver) load with require().
     files: ["**/*.cjs"],
     languageOptions: { sourceType: "commonjs" },

@@ -42,7 +42,8 @@ def _claims(**overrides: object) -> dict[str, object]:
 
 
 def _get_documents(api: ApiClient, token: str | None, *, scheme: str = "Bearer") -> httpx.Response:
-    headers = {"Authorization": f"{scheme} {token}"} if token is not None else {}
+    # strip(): an empty scheme sends the bare token, not a leading space.
+    headers = {"Authorization": f"{scheme} {token}".strip()} if token is not None else {}
     return httpx.get(f"{api.base_url}/api/v1/documents", headers=headers, timeout=10)
 
 

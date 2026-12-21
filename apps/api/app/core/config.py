@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     auth_jwt_issuer: str = "securedox-local"
     auth_jwt_algorithm: str = "HS256"
     auth_token_ttl_seconds: int = 3600
+    #: Tolerance for clock differences between the instance that issued a
+    #: token and the one verifying it. Without it, a token whose nbf/iat is
+    #: the issuing second is rejected by a verifier whose clock reads a few
+    #: milliseconds earlier (seen as an intermittent 401 right after login).
+    auth_clock_skew_seconds: int = Field(default=30, ge=0, le=300)
 
     # --- storage ---
     storage_backend: Literal["local", "s3"] = "local"

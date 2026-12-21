@@ -143,7 +143,7 @@ jobs:
           mkdir -p reports tests/reports security/sbom
           cp .env.example .env
           yarn install --frozen-lockfile
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox webkit
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
@@ -185,6 +185,7 @@ jobs:
           run_evidence yarn test:agents
           run_evidence yarn test:e2e
           run_evidence yarn test:security
+          run_evidence ./scripts/run-performance.sh load
           run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml
           run_evidence .venv/bin/qip evaluate
           exit "$status"

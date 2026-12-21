@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -109,9 +109,11 @@ async def publish_pending(
 
 
 async def _mark_published(session: AsyncSession, ids: list[uuid.UUID]) -> None:
+    # The database clock, like created_at: the API and the worker run in
+    # separate containers whose clocks can disagree.
     await session.execute(
         update(OutboxMessage)
         .where(OutboxMessage.id.in_(ids))
-        .values(published_at=datetime.now(UTC))
-        .execution_options(synchronize_session="fetch")
+        .values(published_at=func.now())
+        .execution_options(synchronize_session=False)
     )

@@ -19,7 +19,7 @@ test("user can upload, review, submit, and produce audit evidence", async ({ pag
   try {
     await api.login({ username: "admin" });
     await page.goto("/");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByText("Signed in as admin")).toBeVisible();
 
     await page.locator('input[type="file"]').setInputFiles({
@@ -27,7 +27,7 @@ test("user can upload, review, submit, and produce audit evidence", async ({ pag
       mimeType: fixture.mimeType,
       buffer: fixture.content
     });
-    await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
     await expect(page.getByText(/Upload accepted:/)).toBeVisible();
 
     const uploaded = (await api.listDocuments()).find(
@@ -39,11 +39,15 @@ test("user can upload, review, submit, and produce audit evidence", async ({ pag
     const reviewed = await waitForReviewReady(api, uploaded!.id);
     expect(reviewed.extracted_fields.length).toBeGreaterThan(0);
 
-    await page.getByRole("button", { name: "Refresh" }).click();
-    await page.getByText(fixture.filename).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    // The list entry, not the detail heading: after upload the new document is
+    // already selected, so its filename is on the page twice.
+    await page.getByRole("button", { name: fixture.filename }).click();
     await expect(page.getByText("applicant_name")).toBeVisible();
     await page.getByPlaceholder("Review note").fill("Playwright smoke review");
-    await page.getByRole("button", { name: "Submit" }).click();
+    // Exact: other suites leave documents such as "...-duplicate-submit-..."
+    // in the list, and role names match as substrings by default.
+    await page.getByRole("button", { name: "Submit", exact: true }).click();
     await expect(page.getByText("Review submitted")).toBeVisible();
 
     const events = await waitForAuditActions(db, uploaded!.id, [

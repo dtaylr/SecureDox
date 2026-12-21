@@ -23,7 +23,19 @@ def test_document_row_created_after_upload(admin_api: ApiClient) -> None:
     assert row is not None
     assert row["tenant_id"] == "acme-lending"
     assert row["original_filename"] == fixture.filename
-    assert row["status"] == "QUEUED"
+    # The upload commits the row as QUEUED. The worker may already have moved
+    # it on by the time this query runs (mock OCR takes milliseconds), so the
+    # row may sit at QUEUED or any later normal pipeline state. Never queued
+    # (RECEIVED) or broken (FAILED, QUARANTINED) still fails.
+    assert upload["status"] == "QUEUED"
+    assert row["status"] in {
+        "QUEUED",
+        "EXTRACTING",
+        "VALIDATING",
+        "REVIEW_REQUIRED",
+        "VALIDATED",
+        "REJECTED",
+    }
 
 
 def test_processing_status_updates_are_persisted(admin_api: ApiClient) -> None:
@@ -85,7 +97,9 @@ def test_pii_fields_are_stored_and_exposed_according_to_policy(admin_api: ApiCli
     assert fields["ssn"]["is_pii"] is True
     assert fields["ssn"]["value"] == fixture.fields["ssn"]
 
-    api_ssn = next(field for field in api_document["extracted_fields"] if field["field_name"] == "ssn")
+    api_ssn = next(
+        field for field in api_document["extracted_fields"] if field["field_name"] == "ssn"
+    )
     assert api_ssn["display_value"] != fixture.fields["ssn"]
 
     events = audit_events_for_document(document_id)

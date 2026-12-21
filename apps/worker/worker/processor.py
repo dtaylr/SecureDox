@@ -14,6 +14,11 @@ The error handling is the substance of this module:
 * **Transient OCR failure** → raised, so the consumer's retry policy sees it.
 * **Anything unexpected** → FAILED with the exception type only. An exception
   string from a document parser can contain document content.
+* **Row not visible yet** → raised, so the consumer retries with backoff. The
+  API publishes the job inside its request transaction (a queue outage must
+  roll the upload back), so a fresh job can arrive a few milliseconds before
+  the row commits. If the row never appears the API rolled back, and the job
+  ends in the dead-letter queue rather than being dropped.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +52,26 @@ logger = get_logger(__name__)
 
 class IntegrityError(Exception):
     """Stored bytes do not match the checksum recorded at upload."""
+
+
+class DocumentNotVisibleError(Exception):
+    """The job arrived before the API's transaction made the document visible."""
+
+
+# A job younger than this whose document is missing is treated as "not
+# committed yet" and retried. Older jobs keep the stale-message behaviour.
+# Comfortably longer than the whole retry schedule (1s + 4s + 15s ...).
+VISIBILITY_GRACE = timedelta(minutes=5)
+
+
+def _job_age(job: IntakeJob, now: datetime | None = None) -> timedelta:
+    enqueued: datetime = job.enqueued_at
+    if enqueued.tzinfo is None:
+        # The producer stamps UTC; a naive value is read as UTC rather than
+        # crashing the consumer on a timezone comparison.
+        enqueued = enqueued.replace(tzinfo=UTC)
+    age: timedelta = (now or datetime.now(UTC)) - enqueued
+    return age
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +100,9 @@ class DocumentProcessor:
 
         document = await self._load(session, job)
         if document is None:
+            if _job_age(job) <= VISIBILITY_GRACE:
+                # Fresh job, row not committed yet: let the consumer retry.
+                raise DocumentNotVisibleError(str(job.document_id))
             # The row is gone but the job survived — a stale message after a
             # database restore. Dropping it is correct; retrying never helps.
             logger.warning("job_for_missing_document", document_id=str(job.document_id))

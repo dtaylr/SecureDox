@@ -49,7 +49,7 @@ from securedox_observability import (
 from securedox_shared import IntakeJob
 from worker.observability import serve_metrics
 from worker.ocr import OcrError, build_adapter
-from worker.processor import DocumentProcessor
+from worker.processor import DocumentNotVisibleError, DocumentProcessor
 from worker.rules import RuleRunner
 from worker.settings import WorkerSettings, get_worker_settings
 
@@ -172,6 +172,13 @@ class Worker:
         except OcrError as exc:
             error_code_ctx.set(exc.kind)
             await self._retry(job, reason=exc.kind)
+        except DocumentNotVisibleError:
+            # Expected when the job wins the race against the API's commit;
+            # the first 1s backoff is normally enough. Not an error, so no
+            # stack trace.
+            error_code_ctx.set("document_not_visible")
+            logger.info("document_not_yet_visible", document_id=str(job.document_id))
+            await self._retry(job, reason="document_not_visible")
         except Exception as exc:
             error_code_ctx.set(type(exc).__name__)
             logger.exception("job_failed", document_id=str(job.document_id))

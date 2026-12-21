@@ -136,7 +136,7 @@ class Worker:
     async def _pop(self) -> str | None:
         """Blocking pop with a bounded timeout so shutdown stays responsive."""
         try:
-            result = await self._redis.blpop(  # type: ignore[misc]
+            result = await self._redis.blpop(
                 [self._settings.queue_name], timeout=self._settings.poll_timeout_seconds
             )
         except Exception as exc:
@@ -215,14 +215,12 @@ class Worker:
     async def _requeue_after(self, job: IntakeJob, delay: int) -> None:
         await asyncio.sleep(delay)
         with contextlib.suppress(Exception):
-            await self._redis.rpush(self._settings.queue_name, job.model_dump_json())  # type: ignore[misc]
+            await self._redis.rpush(self._settings.queue_name, job.model_dump_json())
 
     async def _dead_letter(self, payload: str, *, reason: str) -> None:
         """Park a message for operator inspection. Never silently dropped."""
         with contextlib.suppress(Exception):
-            await self._redis.rpush(  # type: ignore[misc]
-                self._settings.dead_letter_queue, payload
-            )
+            await self._redis.rpush(self._settings.dead_letter_queue, payload)
         logger.error("dead_lettered", reason=reason)
 
 

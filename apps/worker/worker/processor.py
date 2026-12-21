@@ -270,7 +270,7 @@ class DocumentProcessor:
                 for key, value in row.items():
                     setattr(result, key, value)
             else:
-                session.add(ValidationResult(document_id=document.id, **row))  # type: ignore[arg-type]
+                session.add(ValidationResult(document_id=document.id, **row))
 
         await self._advance(session, document, verdict.status)
         document.rejection_reason = verdict.rejection_reason

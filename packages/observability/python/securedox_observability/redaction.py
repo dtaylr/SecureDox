@@ -18,7 +18,7 @@ Two complementary defences:
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any, Final
 
 from securedox_shared import PII_FIELDS
@@ -91,18 +91,20 @@ def redact(value: Any, *, _depth: int = 0) -> Any:
     if isinstance(value, str):
         return scrub_text(value)
 
-    if isinstance(value, (list, tuple, set, frozenset)) or (
-        isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray))
+    if isinstance(value, list | tuple | set | frozenset) or (
+        isinstance(value, Sequence) and not isinstance(value, bytes | bytearray)
     ):
         return [redact(item, _depth=_depth + 1) for item in value]
 
-    if isinstance(value, (bytes, bytearray)):
+    if isinstance(value, bytes | bytearray):
         return f"[{len(value)} bytes]"
 
     return value
 
 
-def redaction_processor(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+def redaction_processor(
+    _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
+) -> Mapping[str, Any]:
     """structlog processor form of `redact`.
 
     Installed by `configure_logging` in each service so redaction happens at

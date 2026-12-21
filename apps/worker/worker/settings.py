@@ -29,9 +29,11 @@ class WorkerSettings(BaseSettings):
     service_version: str = "0.1.0"
 
     database_url: PostgresDsn = Field(
-        default="postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        default=PostgresDsn(
+            "postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        )
     )
-    redis_url: RedisDsn = Field(default="redis://localhost:6379/0")
+    redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
     queue_name: str = "securedox:intake"
 
     storage_backend: Literal["local", "s3"] = "local"

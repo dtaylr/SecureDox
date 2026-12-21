@@ -3,9 +3,19 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist",
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "composite": true,
     "noEmit": true
   },
-  "include": ["*.ts", "specs/**/*.ts"]
+  "include": [
+    "*.ts",
+    "specs/**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "../../packages/test-framework"
+    }
+  ]
 }

@@ -35,13 +35,15 @@ class Settings(BaseSettings):
 
     # --- datastores ---
     database_url: PostgresDsn = Field(
-        default="postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        default=PostgresDsn(
+            "postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        )
     )
     db_pool_size: int = 10
     db_max_overflow: int = 5
     db_statement_timeout_ms: int = 5_000
 
-    redis_url: RedisDsn = Field(default="redis://localhost:6379/0")
+    redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
     queue_name: str = "securedox:intake"
 
     # --- http ---

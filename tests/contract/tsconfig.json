@@ -3,9 +3,19 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist",
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "composite": true,
     "noEmit": true
   },
-  "include": ["*.ts", "contracts/*.json"]
+  "include": [
+    "*.ts",
+    "contracts/*.json"
+  ],
+  "references": [
+    {
+      "path": "../../packages/test-framework"
+    }
+  ]
 }

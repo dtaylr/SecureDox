@@ -48,7 +48,9 @@ REQUIRED_LOG_FIELDS = {
 
 
 def test_required_metrics_are_defined() -> None:
-    metrics_source = (ROOT / "packages/observability/python/securedox_observability/metrics.py").read_text()
+    metrics_source = (
+        ROOT / "packages/observability/python/securedox_observability/metrics.py"
+    ).read_text()
 
     missing = [metric for metric in REQUIRED_METRICS if f'"{metric}"' not in metrics_source]
 
@@ -99,8 +101,12 @@ def test_prometheus_and_grafana_are_wired_into_compose() -> None:
 
 
 def test_failure_injection_scenarios_are_testable() -> None:
-    manifest = json.loads((ROOT / "tests/observability/failure-injection-scenarios.json").read_text())
-    metrics_source = (ROOT / "packages/observability/python/securedox_observability/metrics.py").read_text()
+    manifest = json.loads(
+        (ROOT / "tests/observability/failure-injection-scenarios.json").read_text()
+    )
+    metrics_source = (
+        ROOT / "packages/observability/python/securedox_observability/metrics.py"
+    ).read_text()
 
     assert manifest["scenarios"]
     for scenario in manifest["scenarios"]:

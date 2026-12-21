@@ -185,10 +185,15 @@ blockOn(
 );
 blockOn(ocrQuality.status === "failed", "OCR quality validation failed");
 blockOn(db.status === "failed", "DB/data integrity smoke test failed");
+// Every security suite blocks on a failure, not only the specs named above:
+// an auth, error-handling or header regression is a release blocker too.
+blockOn(securityPy.status === "failed", "Python security tests are failing");
+blockOn(securityTs.status === "failed", "Playwright security suite has failing tests");
 blockOn(auditSequenceStatus !== "passed", "Audit log validation failed or is missing");
 blockOn(unapprovedGeneratedTests > 0, `${unapprovedGeneratedTests} AI-generated test(s) lack review approval`);
 
 warnOn(securityPy.status === "missing", "Python security smoke evidence is missing");
+warnOn(securityTs.status === "missing", "Playwright security evidence is missing");
 warnOn(performance.p95UploadLatencyMs === null, "Performance evidence is missing");
 warnOn(ocrQuality.status === "missing", "OCR quality evidence is missing");
 warnOn(flakeRate === null, "Flake-rate evidence is missing");

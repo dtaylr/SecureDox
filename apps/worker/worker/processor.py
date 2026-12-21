@@ -15,10 +15,10 @@ The error handling is the substance of this module:
 * **Anything unexpected** → FAILED with the exception type only. An exception
   string from a document parser can contain document content.
 * **Row not visible yet** → raised, so the consumer retries with backoff. The
-  API publishes the job inside its request transaction (a queue outage must
-  roll the upload back), so a fresh job can arrive a few milliseconds before
-  the row commits. If the row never appears the API rolled back, and the job
-  ends in the dead-letter queue rather than being dropped.
+  API now publishes only after its transaction commits (the transactional
+  outbox), so this should not happen; it stays as a backstop, for example for
+  a read replica that lags the primary. If the row never appears, the job ends
+  in the dead-letter queue rather than being dropped.
 """
 
 from __future__ import annotations

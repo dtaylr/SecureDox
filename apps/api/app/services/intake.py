@@ -13,9 +13,15 @@ order of its checks is deliberate, cheapest-and-most-decisive first:
 4. **Checksum / dedupe** — cheap once the bytes are in hand, and it short-circuits
    reprocessing.
 
-Only then is the object stored, the row written and the job queued — in that
+Only then is the object stored, the row written and the job staged — in that
 order, so a crash mid-flight can leave an orphaned blob (harmless, reaped) but
 never a queued job pointing at bytes that were never stored.
+
+The job is staged in the transactional outbox, not pushed to Redis directly.
+Redis is not part of the database transaction: a job published before the
+commit can reach the worker before the document row is visible. The outbox row
+commits with the document, and the job is published only after the commit
+(see `app.services.outbox`).
 """
 
 from __future__ import annotations
@@ -32,7 +38,9 @@ from app.core.errors import (
     UnsupportedMediaTypeError,
 )
 from app.core.security import checksum
+from app.db.session import call_after_commit
 from app.models import Document
+from app.services import outbox
 from app.services.audit import AuditService
 from app.services.documents import DocumentRepository
 from app.services.queue import JobQueue, build_job
@@ -105,10 +113,12 @@ class IntakeService:
         queue: JobQueue,
         allowed_mime_types: list[str],
         max_upload_bytes: int,
+        queue_name: str = "securedox:intake",
     ) -> None:
         self._session = session
         self._storage = storage
         self._queue = queue
+        self._queue_name = queue_name
         self._allowed = frozenset(allowed_mime_types)
         self._max_bytes = max_upload_bytes
         self._repo = DocumentRepository(session)
@@ -207,11 +217,12 @@ class IntakeService:
         metrics.upload_rejections_total.labels(tenant_id=tenant_id, reason=reason).inc()
 
     async def _enqueue(self, document: Document) -> None:
-        """Publish the job and advance the status to QUEUED.
+        """Stage the job in the outbox and advance the status to QUEUED.
 
-        If the queue is down the QueueError propagates, the request transaction
-        rolls back, and the document never existed — better than a RECEIVED row
-        no worker will ever pick up.
+        The status, the audit row and the outbox row all commit together with
+        the document, or not at all. The job goes to Redis after the commit; if
+        Redis is down then, the upload still succeeds and the worker's outbox
+        relay publishes the job once Redis is back.
         """
         job = build_job(
             document_id=document.id,
@@ -222,7 +233,13 @@ class IntakeService:
             checksum_sha256=document.checksum_sha256,
             correlation_id=document.correlation_id,
         )
-        await self._queue.enqueue(job)
+        message = outbox.stage(self._session, job, queue_name=self._queue_name)
+        session, queue, message_id = self._session, self._queue, message.id
+
+        async def _publish() -> None:
+            await outbox.publish_one(session, queue, message_id)
+
+        call_after_commit(self._session, _publish)
 
         document.status = DocumentStatus.QUEUED
         metrics.document_status_transitions_total.labels(

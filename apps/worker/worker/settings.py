@@ -55,6 +55,9 @@ class WorkerSettings(BaseSettings):
     #: Blocking pop timeout. Bounded so a shutdown signal is noticed promptly
     #: instead of after a job finally arrives.
     poll_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    #: How often the outbox relay looks for jobs the API staged but could not
+    #: publish (Redis down, or the API died between commit and publish).
+    outbox_relay_interval_seconds: int = Field(default=10, ge=1, le=300)
 
     metrics_enabled: bool = True
     metrics_port: int = 9100

@@ -11,6 +11,7 @@ from __future__ import annotations
 from .audit import AuditEvent
 from .document import Document
 from .extraction import ExtractedField
+from .outbox import OutboxMessage
 from .tenant import Tenant
 from .validation import ValidationResult
 
@@ -18,6 +19,7 @@ __all__ = [
     "AuditEvent",
     "Document",
     "ExtractedField",
+    "OutboxMessage",
     "Tenant",
     "ValidationResult",
 ]

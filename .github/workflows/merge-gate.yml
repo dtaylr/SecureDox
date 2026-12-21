@@ -1,0 +1,209 @@
+name: merge-gate
+
+# Blocking, tier-based merge gate for pull requests.
+#
+# security/policies/risk-model.yml decides everything here: which risk areas a
+# change touches, what evidence proves each area, and whether a failure in
+# that tier blocks (P0 always does), warns, or is ignored.
+#
+#   plan      diff the PR, pick the applicable areas, decide if the stack is needed
+#   evidence  only when needed: start the stack and run the suites that
+#             produce P0/P1 evidence
+#   gate      evaluate the evidence against the policy; this job's name,
+#             "merge gate", is the required status check in
+#             .github/rulesets/main.json
+#
+# Docs-only and other non-runtime PRs skip the stack, so they stay fast.
+# Security scanning (secrets, critical vulns, SBOM) stays in security-gates.yml;
+# its jobs are separate required checks in the same ruleset.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: merge gate plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      needs_stack: ${{ steps.plan.outputs.needs_stack }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The three-dot diff needs the merge base, so fetch full history.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Install gate runner
+        run: yarn install --frozen-lockfile || yarn install
+
+      # The gate must prove itself before it judges anything else.
+      - name: Gate self-tests
+        run: yarn test:gates
+
+      - name: Plan applicable risk areas
+        id: plan
+        env:
+          # Empty on workflow_dispatch: the gate then fails closed and
+          # evaluates every area.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: yarn -s gate:tiers plan --base "$BASE_SHA" --head "$HEAD_SHA" --output reports/merge-gate-plan.json
+
+      - name: Upload plan
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: merge-gate-plan
+          path: reports/merge-gate-plan.json
+          if-no-files-found: error
+
+  evidence:
+    name: merge gate evidence
+    needs: plan
+    if: needs.plan.outputs.needs_stack == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          mkdir -p reports tests/reports
+          cp .env.example .env
+          yarn install --frozen-lockfile || yarn install
+          npx playwright install --with-deps chromium
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r tests/requirements.txt
+
+      # nginx is left out on purpose: no suite goes through it (they call the
+      # API on :8000 and the web app on :3000), and it currently crash-loops
+      # under cap_drop ALL, which would make --wait flaky for unrelated reasons.
+      - name: Start stack
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d --build --wait postgres redis api worker web
+          make migrate
+          make seed
+
+      # Every suite runs even if an earlier one fails, and a failing suite
+      # does not fail this job: the gate job reads each report and decides
+      # per risk area. A report that is never written counts as missing
+      # evidence, which blocks for P0.
+      - name: Generate P0/P1 evidence
+        continue-on-error: true
+        run: |
+          status=0
+          run_evidence() {
+            "$@" || status=$?
+          }
+          run_evidence .venv/bin/python -m pytest tests/api -v --junitxml=reports/junit-api.xml
+          run_evidence .venv/bin/python -m pytest tests/db -v --junitxml=reports/junit-db.xml
+          run_evidence .venv/bin/python -m pytest tests/security -v --junitxml=reports/junit-security.xml
+          run_evidence .venv/bin/python -m pytest tests/ocr -v --junitxml=reports/junit-ocr.xml
+          run_evidence yarn test:security
+          run_evidence yarn test:e2e
+          exit "$status"
+
+      - name: Capture stack logs
+        if: always()
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --env-file .env ps > reports/stack-ps.txt 2>&1 || true
+          docker compose -f infra/docker/docker-compose.yml --env-file .env logs --no-color --tail=300 > reports/stack-logs.txt 2>&1 || true
+
+      - name: Stop stack
+        if: always()
+        run: docker compose -f infra/docker/docker-compose.yml --env-file .env down -v --remove-orphans
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: merge-gate-evidence
+          path: |
+            reports/
+            tests/reports/
+          if-no-files-found: warn
+
+  gate:
+    name: merge gate
+    needs: [plan, evidence]
+    # Always runs, so the required check always reports, including when the
+    # evidence job is skipped (nothing needed the stack) or failed.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fail closed without a plan
+        if: needs.plan.result != 'success'
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: |
+          echo "::error::merge gate plan did not succeed (${PLAN_RESULT}); failing closed."
+          exit 1
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Install gate runner
+        run: yarn install --frozen-lockfile || yarn install
+
+      - name: Download plan
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: merge-gate-plan
+          path: reports
+
+      # Tolerates a missing artifact on purpose: no evidence must surface as
+      # explicit "missing evidence" blockers, not as a download error.
+      - name: Download evidence
+        if: needs.evidence.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: merge-gate-evidence
+          path: .
+
+      - name: Evaluate tier policy
+        run: yarn -s gate:tiers evaluate --plan reports/merge-gate-plan.json --output reports/merge-gate.json
+
+      - name: Fail closed if evidence collection broke
+        if: needs.plan.outputs.needs_stack == 'true' && needs.evidence.result != 'success'
+        env:
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+        run: |
+          echo "::error::evidence job finished as '${EVIDENCE_RESULT}'; the gate cannot trust partial evidence."
+          exit 1
+
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: merge-gate-report
+          path: |
+            reports/merge-gate.json
+            reports/merge-gate.md
+            reports/merge-gate-plan.json
+          if-no-files-found: warn

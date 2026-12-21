@@ -45,6 +45,8 @@
     "contracts:types": "openapi-typescript packages/contracts/openapi/securedox.v1.yaml -o packages/shared/ts/src/generated/api.ts",
     "gate:release": "tsx scripts/release-readiness.ts",
     "gate:security": "tsx scripts/security-release-gate.ts",
+    "gate:tiers": "node --experimental-strip-types scripts/gates/tier-gate.ts",
+    "test:gates": "node --experimental-strip-types tests/gates/tier-gate.test.ts",
     "check:flake": "tsx scripts/check-flake-rate.ts",
     "check:coverage": "tsx scripts/check-coverage-regression.ts"
   },
@@ -54,6 +56,7 @@
     "openapi-typescript": "^7.5.0",
     "prettier": "^3.4.2",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "yaml": "2.9.1"
   }
 }

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { loadReleaseThresholds } from "./gates/lib/tier-policy.ts";
 
 type ReleaseDecision = "GO" | "NO-GO";
 
@@ -61,12 +62,21 @@ const outputPath = argValue("--output") ?? "reports/release-readiness.json";
 const prometheusOutputPath = argValue("--prometheus-output") ?? "reports/release-readiness.prom";
 const noFail = process.argv.includes("--no-fail");
 
+// Precedence: GATE_* environment override, then release_thresholds in
+// security/policies/risk-model.yml, then the historical built-in default.
+const policy = loadReleaseThresholds() ?? {};
 const thresholds = {
-  maxFlakeRate: envNumber("GATE_MAX_FLAKE_RATE", 2.0),
-  maxP95LatencyMs: envNumber("GATE_MAX_P95_MS", 800),
-  maxOcrP95LatencyMs: envNumber("GATE_MAX_OCR_P95_MS", 5_000),
-  maxErrorRate: envNumber("GATE_MAX_ERROR_RATE", 1.0),
-  minCriticalPathPassRate: envNumber("GATE_MIN_CRITICAL_PATH_PASS_RATE", 100)
+  maxFlakeRate: envNumber("GATE_MAX_FLAKE_RATE", policy.max_flake_rate_percent ?? 2.0),
+  maxP95LatencyMs: envNumber("GATE_MAX_P95_MS", policy.max_p95_upload_latency_ms ?? 800),
+  maxOcrP95LatencyMs: envNumber("GATE_MAX_OCR_P95_MS", policy.max_p95_ocr_latency_ms ?? 5_000),
+  maxErrorRate: envNumber("GATE_MAX_ERROR_RATE", policy.max_error_rate_percent ?? 1.0),
+  minCriticalPathPassRate: envNumber(
+    "GATE_MIN_CRITICAL_PATH_PASS_RATE",
+    policy.critical_path_pass_rate_percent ?? 100
+  ),
+  secretsAllowed: policy.secrets_allowed ?? 0,
+  maxCriticalDependencyVulns: policy.max_critical_dependency_vulns ?? 0,
+  maxCriticalContainerVulns: policy.max_critical_container_vulns ?? 0
 };
 
 const evidence = {
@@ -144,10 +154,10 @@ blockOn(!existsAndNonEmpty(evidence.gitleaks), "Secret scan evidence is missing"
 blockOn(!existsAndNonEmpty(evidence.semgrep), "SAST evidence is missing");
 blockOn(!existsAndNonEmpty(evidence.trivyFs), "Dependency/container filesystem scan evidence is missing");
 blockOn(!existsAndNonEmpty(evidence.trivyImages), "Container image scan evidence is missing");
-blockOn(secretsFound > 0, `${secretsFound} secret finding(s) detected`);
+blockOn(secretsFound > thresholds.secretsAllowed, `${secretsFound} secret finding(s) detected`);
 blockOn(sastBlockers > 0, `${sastBlockers} SAST blocker(s) detected`);
-blockOn(dependencyCriticals > 0, `${dependencyCriticals} critical dependency vulnerability finding(s)`);
-blockOn(containerCriticals > 0, `${containerCriticals} critical container vulnerability finding(s)`);
+blockOn(dependencyCriticals > thresholds.maxCriticalDependencyVulns, `${dependencyCriticals} critical dependency vulnerability finding(s)`);
+blockOn(containerCriticals > thresholds.maxCriticalContainerVulns, `${containerCriticals} critical container vulnerability finding(s)`);
 blockOn(!sbomGenerated, "SBOM is missing");
 if (
   performance.p95UploadLatencyMs !== null &&

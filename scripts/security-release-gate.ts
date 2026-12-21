@@ -1,4 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
+import { loadReleaseThresholds } from "./gates/lib/tier-policy.ts";
+
+// Limits come from security/policies/risk-model.yml (release_thresholds);
+// the fallbacks keep the historical zero-tolerance values if it is absent.
+const policy = loadReleaseThresholds() ?? {};
+const maxCriticalDependencyVulns = policy.max_critical_dependency_vulns ?? 0;
+const maxCriticalContainerVulns = policy.max_critical_container_vulns ?? 0;
 
 type GateResult = {
   name: string;
@@ -17,7 +24,11 @@ const gates: GateResult[] = [
 
 if (existsSync("reports/trivy-fs.json")) {
   gates.push(
-    assertNoCriticalTrivyFindings("trivy-fs-critical", "reports/trivy-fs.json"),
+    assertNoCriticalTrivyFindings(
+      "trivy-fs-critical",
+      "reports/trivy-fs.json",
+      maxCriticalDependencyVulns,
+    ),
   );
 }
 if (existsSync("reports/trivy-images.json")) {
@@ -25,6 +36,7 @@ if (existsSync("reports/trivy-images.json")) {
     assertNoCriticalTrivyFindings(
       "trivy-images-critical",
       "reports/trivy-images.json",
+      maxCriticalContainerVulns,
     ),
   );
 }
@@ -50,7 +62,11 @@ function requireFile(name: string, path: string): GateResult {
   return { name, passed: true };
 }
 
-function assertNoCriticalTrivyFindings(name: string, path: string): GateResult {
+function assertNoCriticalTrivyFindings(
+  name: string,
+  path: string,
+  maxAllowed: number,
+): GateResult {
   const report = JSON.parse(readFileSync(path, "utf8")) as {
     Results?: Array<{ Target?: string; Vulnerabilities?: Array<{ Severity?: string; VulnerabilityID?: string; PkgName?: string; InstalledVersion?: string; FixedVersion?: string }> }>;
   };
@@ -59,7 +75,7 @@ function assertNoCriticalTrivyFindings(name: string, path: string): GateResult {
       .filter((finding) => finding.Severity === "CRITICAL")
       .map((finding) => ({ ...finding, target: result.Target ?? "unknown target" })),
   ) ?? [];
-  if (findings.length > 0) {
+  if (findings.length > maxAllowed) {
     return {
       name,
       passed: false,

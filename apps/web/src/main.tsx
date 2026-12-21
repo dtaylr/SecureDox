@@ -190,10 +190,13 @@ function App() {
     }
   }
 
-  async function refresh(preferredDocumentId = selectedId) {
+  // Only a refresh the user asked for clears the notice. The refreshes that
+  // follow sign-in and upload must keep their confirmation visible, or the
+  // "Signed in as ..." and "Upload accepted: ..." messages vanish immediately.
+  async function refresh(preferredDocumentId = selectedId, { clearMessage = true } = {}) {
     if (!token) return;
     setBusy(true);
-    setMessage("");
+    if (clearMessage) setMessage("");
     try {
       const [docs, status] = await Promise.all([
         api<Page<DocumentSummary>>("/api/v1/documents?limit=25"),
@@ -243,7 +246,7 @@ function App() {
       });
       setSelectedId(created.id);
       setMessage(`Upload accepted: ${created.status}`);
-      await refresh(created.id);
+      await refresh(created.id, { clearMessage: false });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Upload failed");
     } finally {
@@ -294,7 +297,7 @@ function App() {
 
   useEffect(() => {
     if (token) {
-      void refresh();
+      void refresh(undefined, { clearMessage: false });
     }
   }, [token]);
 

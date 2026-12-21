@@ -1,0 +1,774 @@
+// Cases and conditions for the tier-based merge gate.
+// Run: yarn test:gates
+//
+// Most cases use a small synthetic policy so they do not depend on today's
+// path mappings; the "real policy" group checks security/policies/risk-model.yml
+// and its consistency with the ruleset and workflows.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, test } from "node:test";
+import { parse } from "yaml";
+import {
+  applicableAreas,
+  evaluateGate,
+  globToRegExp,
+  loadRiskPolicy,
+  needsStack,
+  parseRiskPolicy,
+  validateWaivers,
+} from "../../scripts/gates/lib/tier-policy.ts";
+import type {
+  GateReport,
+  RiskPolicy,
+} from "../../scripts/gates/lib/tier-policy.ts";
+
+const TODAY = "2026-12-17";
+
+const POLICY_YAML = `
+risk_tiers:
+  P0: { areas: [auth, intake, scans] }
+  P1: { areas: [ocr, retries] }
+  P2: { areas: [chaos] }
+release_thresholds:
+  max_p95_upload_latency_ms: 800
+  max_error_rate_percent: 1.0
+tier_policy:
+  P0: { on_fail: block, on_missing: block, waivable: false }
+  P1: { on_fail: block, on_missing: warn, waivable: true }
+  P2: { on_fail: warn, on_missing: ignore, waivable: true }
+merge_gate:
+  max_waiver_days: 30
+  runtime_paths: [apps/**]
+  gate_paths: [security/policies/**]
+areas:
+  auth:
+    owner: AppSec
+    paths: [apps/api/auth.py, tests/security/**]
+    evidence:
+      - { kind: junit, report: reports/junit-security.xml, tests: [test_auth] }
+      - { kind: playwright, report: tests/reports/security.json, specs: [auth.spec.ts] }
+  intake:
+    owner: QA
+    paths: [apps/web/**]
+    evidence:
+      - { kind: junit, report: reports/junit-api.xml, tests: [test_intake] }
+  scans:
+    owner: AppSec
+    paths: []
+    evidence:
+      - { kind: required_check, check: static security gates }
+  ocr:
+    owner: QA
+    paths: [apps/worker/ocr/**]
+    evidence:
+      - { kind: junit, report: reports/junit-ocr.xml, tests: [tests.ocr] }
+  retries:
+    owner: SRE
+    paths: [apps/worker/main.py]
+    evidence: []
+  chaos:
+    owner: SRE
+    paths: [tests/chaos/**]
+    evidence:
+      - { kind: performance, report: reports/perf.json }
+`;
+
+const policy = parseRiskPolicy(POLICY_YAML);
+
+// --- fixture helpers -------------------------------------------------------
+
+type State = "passed" | "failed" | "skipped";
+
+function junit(
+  cases: Array<[string, State]>,
+  classname = "tests.suite",
+): string {
+  const body = cases
+    .map(([name, state]) => {
+      const inner =
+        state === "failed"
+          ? '<failure message="boom">trace</failure>'
+          : state === "skipped"
+            ? '<skipped message="no stack"/>'
+            : "";
+      return `<testcase classname="${classname}" name="${name}" time="0.1">${inner}</testcase>`;
+    })
+    .join("\n");
+  return `<?xml version="1.0"?><testsuites><testsuite name="pytest" tests="${cases.length}">${body}</testsuite></testsuites>`;
+}
+
+function playwright(specs: Array<[string, string]>): string {
+  return JSON.stringify({
+    suites: specs.map(([file, status]) => ({
+      title: file,
+      file,
+      specs: [{ title: "spec", file, tests: [{ status }] }],
+      suites: [],
+    })),
+  });
+}
+
+function evidenceRoot(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "tier-gate-"));
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  return root;
+}
+
+const PASSING_P0 = {
+  "reports/junit-security.xml": junit(
+    [["test_auth", "passed"]],
+    "tests.security.test_authentication",
+  ),
+  "tests/reports/security.json": playwright([["auth.spec.ts", "expected"]]),
+  "reports/junit-api.xml": junit(
+    [["test_intake", "passed"]],
+    "tests.api.test_intake_smoke",
+  ),
+};
+
+function run(
+  files: Record<string, string>,
+  changed: string[] | null,
+  options: { waivers?: unknown[]; policy?: RiskPolicy; all?: boolean } = {},
+): GateReport {
+  const activePolicy = options.policy ?? policy;
+  const { valid, problems } = validateWaivers(
+    options.waivers ?? [],
+    activePolicy,
+    TODAY,
+  );
+  return evaluateGate({
+    policy: activePolicy,
+    applicable: applicableAreas(activePolicy, changed, { all: options.all }),
+    root: evidenceRoot(files),
+    waivers: valid,
+    waiverProblems: problems,
+    mode: options.all ? "release" : "pr",
+    changedFiles: changed?.length ?? 0,
+  });
+}
+
+function area(report: GateReport, name: string) {
+  const found = report.areas.find((item) => item.name === name);
+  assert.ok(found, `area ${name} not in report`);
+  return found;
+}
+
+const waiver = (overrides: Record<string, unknown> = {}) => ({
+  area: "ocr",
+  reason: "known OCR fixture drift",
+  issue: "https://github.com/example/repo/issues/1",
+  owner: "qa-team",
+  expires: "2027-01-10",
+  ...overrides,
+});
+
+// --- policy validation -----------------------------------------------------
+
+describe("policy validation", () => {
+  test("a P0 tier that can be waived is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace(
+            "P0: { on_fail: block, on_missing: block, waivable: false }",
+            "P0: { on_fail: block, on_missing: block, waivable: true }",
+          ),
+        ),
+      /tier_policy\.P0 must be/,
+    );
+  });
+
+  test("a P0 tier that only warns on missing evidence is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace(
+            "P0: { on_fail: block, on_missing: block",
+            "P0: { on_fail: block, on_missing: warn",
+          ),
+        ),
+      /tier_policy\.P0 must be/,
+    );
+  });
+
+  test("an area listed in a tier without an areas entry is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace(
+            "P2: { areas: [chaos] }",
+            "P2: { areas: [chaos, ghost] }",
+          ),
+        ),
+      /"ghost" is in risk_tiers but has no entry/,
+    );
+  });
+
+  test("an areas entry that no tier lists is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace("P2: { areas: [chaos] }", "P2: { areas: [] }"),
+        ),
+      /areas\.chaos is not listed under any risk tier/,
+    );
+  });
+
+  test("an area listed under two tiers is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace(
+            "P2: { areas: [chaos] }",
+            "P2: { areas: [chaos, auth] }",
+          ),
+        ),
+      /"auth" is listed under more than one tier/,
+    );
+  });
+
+  test("an unknown evidence kind is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(
+          POLICY_YAML.replace("kind: performance", "kind: vibes"),
+        ),
+      /unknown evidence kind "vibes"/,
+    );
+  });
+
+  test("junit evidence without test selectors is refused", () => {
+    assert.throws(
+      () =>
+        parseRiskPolicy(POLICY_YAML.replace("tests: [tests.ocr]", "tests: []")),
+      /junit evidence needs report and a non-empty tests list/,
+    );
+  });
+});
+
+// --- globs -----------------------------------------------------------------
+
+describe("path globs", () => {
+  test("** crosses directories, * does not", () => {
+    assert.ok(
+      globToRegExp("apps/api/**").test("apps/api/app/core/security.py"),
+    );
+    assert.ok(globToRegExp("apps/*.py").test("apps/main.py"));
+    assert.ok(!globToRegExp("apps/*.py").test("apps/api/main.py"));
+  });
+
+  test("a leading **/ also matches at the root", () => {
+    assert.ok(globToRegExp("**/Dockerfile").test("Dockerfile"));
+    assert.ok(globToRegExp("**/Dockerfile").test("apps/api/Dockerfile"));
+  });
+
+  test("dots are literal, not wildcards", () => {
+    assert.ok(!globToRegExp("package.json").test("packageXjson"));
+  });
+});
+
+// --- applicability ---------------------------------------------------------
+
+describe("which areas a pull request touches", () => {
+  test("a docs-only change touches no area and skips the stack", () => {
+    const applicable = applicableAreas(policy, ["README.md", "docs/guide.md"]);
+    assert.equal(applicable.size, 0);
+    assert.equal(needsStack(policy, applicable), false);
+  });
+
+  test("any runtime change applies every P0 area, plus the P1/P2 areas whose paths match", () => {
+    const applicable = applicableAreas(policy, ["apps/worker/ocr/engine.py"]);
+    assert.deepEqual([...applicable.keys()].sort(), [
+      "auth",
+      "intake",
+      "ocr",
+      "scans",
+    ]);
+    assert.equal(needsStack(policy, applicable), true);
+  });
+
+  test("a P1/P2 area applies only when its own paths change", () => {
+    const applicable = applicableAreas(policy, ["apps/web/src/main.tsx"]);
+    assert.ok(!applicable.has("ocr"));
+    assert.ok(!applicable.has("retries"));
+  });
+
+  test("a P2-only change does not start the stack", () => {
+    const applicable = applicableAreas(policy, ["tests/chaos/scenario.sh"]);
+    assert.deepEqual([...applicable.keys()], ["chaos"]);
+    assert.equal(needsStack(policy, applicable), false);
+  });
+
+  test("changing the gate itself applies every P0 area", () => {
+    const applicable = applicableAreas(policy, [
+      "security/policies/waivers.yml",
+    ]);
+    assert.deepEqual([...applicable.keys()].sort(), [
+      "auth",
+      "intake",
+      "scans",
+    ]);
+  });
+
+  test("an unknown diff fails closed and applies every area", () => {
+    assert.equal(applicableAreas(policy, null).size, policy.areas.length);
+  });
+
+  test("the release lane applies every area", () => {
+    assert.equal(
+      applicableAreas(policy, [], { all: true }).size,
+      policy.areas.length,
+    );
+  });
+});
+
+// --- P0 decisions ----------------------------------------------------------
+
+describe("P0: must not fail, cannot be waived", () => {
+  test("all P0 evidence passing lets the merge through", () => {
+    const report = run(PASSING_P0, ["apps/api/auth.py"]);
+    assert.equal(report.decision, "PASS");
+    assert.equal(area(report, "auth").status, "passed");
+  });
+
+  test("one failing P0 test blocks the merge", () => {
+    const report = run(
+      {
+        ...PASSING_P0,
+        "reports/junit-api.xml": junit(
+          [["test_intake", "failed"]],
+          "tests.api.test_intake_smoke",
+        ),
+      },
+      ["apps/web/src/main.tsx"],
+    );
+    assert.equal(report.decision, "BLOCK");
+    assert.equal(area(report, "intake").result, "block");
+    assert.match(
+      report.blockers.join("\n"),
+      /P0 intake failed: "test_intake": 1 of 1 failed/,
+    );
+  });
+
+  test("P0 tests that were all skipped count as missing, not passed, and block", () => {
+    const report = run(
+      {
+        ...PASSING_P0,
+        "reports/junit-security.xml": junit([["test_auth", "skipped"]]),
+      },
+      ["apps/api/auth.py"],
+    );
+    assert.equal(area(report, "auth").status, "missing");
+    assert.equal(report.decision, "BLOCK");
+    assert.match(
+      report.blockers.join("\n"),
+      /all 1 matching test\(s\) skipped/,
+    );
+  });
+
+  test("a missing P0 report blocks", () => {
+    const { "reports/junit-api.xml": _omitted, ...rest } = PASSING_P0;
+    const report = run(rest, ["apps/web/src/main.tsx"]);
+    assert.equal(area(report, "intake").status, "missing");
+    assert.equal(report.decision, "BLOCK");
+  });
+
+  test("a P0 selector that matches no test blocks (renamed or deleted test)", () => {
+    const report = run(
+      {
+        ...PASSING_P0,
+        "reports/junit-api.xml": junit([["test_something_else", "passed"]]),
+      },
+      ["apps/web/src/main.tsx"],
+    );
+    assert.match(report.blockers.join("\n"), /no test matches "test_intake"/);
+  });
+
+  test("a failing Playwright spec blocks; a flaky one passes", () => {
+    const failing = run(
+      {
+        ...PASSING_P0,
+        "tests/reports/security.json": playwright([
+          ["auth.spec.ts", "unexpected"],
+        ]),
+      },
+      ["apps/api/auth.py"],
+    );
+    assert.equal(area(failing, "auth").status, "failed");
+    const flaky = run(
+      {
+        ...PASSING_P0,
+        "tests/reports/security.json": playwright([["auth.spec.ts", "flaky"]]),
+      },
+      ["apps/api/auth.py"],
+    );
+    assert.equal(area(flaky, "auth").status, "passed");
+  });
+
+  test("a P0 waiver is ignored and the failure still blocks", () => {
+    const report = run(
+      {
+        ...PASSING_P0,
+        "reports/junit-api.xml": junit([["test_intake", "failed"]]),
+      },
+      ["apps/web/src/main.tsx"],
+      { waivers: [waiver({ area: "intake" })] },
+    );
+    assert.equal(report.decision, "BLOCK");
+    assert.match(
+      report.warnings.join("\n"),
+      /intake is P0, and P0 cannot be waived/,
+    );
+  });
+
+  test("evidence enforced by another required check is recorded as delegated", () => {
+    const report = run(PASSING_P0, ["apps/api/auth.py"]);
+    assert.equal(area(report, "scans").status, "delegated");
+    assert.equal(area(report, "scans").result, "pass");
+  });
+
+  test("areas the change does not touch are not judged, even with failing reports", () => {
+    const report = run(
+      { "reports/junit-api.xml": junit([["test_intake", "failed"]]) },
+      ["docs/guide.md"],
+    );
+    assert.equal(report.decision, "PASS");
+    assert.equal(area(report, "intake").status, "not_applicable");
+  });
+});
+
+// --- P1 / P2 decisions -----------------------------------------------------
+
+describe("P1: blocks on failure unless waived, warns on missing evidence", () => {
+  const ocrFailing = {
+    ...PASSING_P0,
+    "reports/junit-ocr.xml": junit(
+      [["test_x", "failed"]],
+      "tests.ocr.test_ocr_validation",
+    ),
+  };
+
+  test("missing P1 evidence warns but does not block", () => {
+    const report = run(PASSING_P0, ["apps/worker/main.py"]);
+    assert.equal(area(report, "retries").result, "warn");
+    assert.equal(report.decision, "PASS");
+    assert.match(
+      report.warnings.join("\n"),
+      /retries has missing evidence: no automated evidence is defined/,
+    );
+  });
+
+  test("a failing P1 test blocks", () => {
+    const report = run(ocrFailing, ["apps/worker/ocr/engine.py"]);
+    assert.equal(area(report, "ocr").result, "block");
+    assert.equal(report.decision, "BLOCK");
+  });
+
+  test("a valid waiver turns a P1 block into a warning", () => {
+    const report = run(ocrFailing, ["apps/worker/ocr/engine.py"], {
+      waivers: [waiver()],
+    });
+    assert.equal(area(report, "ocr").result, "warn");
+    assert.equal(area(report, "ocr").waived, true);
+    assert.equal(report.decision, "PASS");
+    assert.match(report.warnings.join("\n"), /waived until 2027-01-10/);
+  });
+
+  const invalid: Array<[string, Record<string, unknown>, RegExp]> = [
+    ["expired", { expires: "2026-12-01" }, /expired on 2026-12-01/],
+    ["too far ahead", { expires: "2027-06-01" }, /more than 30 days ahead/],
+    [
+      "issue is not https",
+      { issue: "http://example.com/1" },
+      /issue must be an https link/,
+    ],
+    ["no owner", { owner: "" }, /missing owner/],
+    ["unknown area", { area: "nope" }, /unknown area "nope"/],
+    ["bad date", { expires: "next week" }, /YYYY-MM-DD/],
+  ];
+  for (const [label, overrides, message] of invalid) {
+    test(`a waiver that is ${label} is ignored, so the failure still blocks`, () => {
+      const report = run(ocrFailing, ["apps/worker/ocr/engine.py"], {
+        waivers: [waiver(overrides)],
+      });
+      assert.equal(report.decision, "BLOCK");
+      assert.match(report.warnings.join("\n"), message);
+    });
+  }
+});
+
+describe("P2: tracked, never blocks", () => {
+  test("a failing P2 result warns and the merge passes", () => {
+    const report = run(
+      { "reports/perf.json": JSON.stringify({ p95_upload_latency_ms: 950 }) },
+      ["tests/chaos/a.sh"],
+    );
+    assert.equal(area(report, "chaos").status, "failed");
+    assert.equal(area(report, "chaos").result, "warn");
+    assert.equal(report.decision, "PASS");
+  });
+
+  test("missing P2 evidence is ignored", () => {
+    const report = run({}, ["tests/chaos/a.sh"]);
+    assert.equal(area(report, "chaos").result, "ignore");
+    assert.equal(report.warnings.length, 0);
+  });
+});
+
+describe("visibility", () => {
+  test("a failing test no area claims is reported as a warning", () => {
+    const report = run(
+      {
+        ...PASSING_P0,
+        "reports/junit-api.xml": junit(
+          [
+            ["test_intake", "passed"],
+            ["test_patch_review", "failed"],
+          ],
+          "tests.api.mod",
+        ),
+      },
+      ["apps/web/src/main.tsx"],
+    );
+    assert.equal(report.decision, "PASS");
+    assert.match(
+      report.warnings.join("\n"),
+      /Failing test not tied to any risk area: tests\.api\.mod\.test_patch_review/,
+    );
+  });
+});
+
+// --- the real policy, ruleset and workflows --------------------------------
+
+describe("real policy", () => {
+  const real = loadRiskPolicy("security/policies/risk-model.yml");
+  const ruleset = JSON.parse(
+    readFileSync(".github/rulesets/main.json", "utf8"),
+  ) as {
+    rules: Array<{
+      type: string;
+      parameters?: { required_status_checks?: Array<{ context: string }> };
+    }>;
+  };
+  const required = new Set(
+    ruleset.rules
+      .find((rule) => rule.type === "required_status_checks")
+      ?.parameters?.required_status_checks?.map((check) => check.context) ?? [],
+  );
+
+  test("loads and keeps P0 non-waivable and blocking", () => {
+    assert.deepEqual(real.tierRules.P0, {
+      on_fail: "block",
+      on_missing: "block",
+      waivable: false,
+    });
+  });
+
+  test("the waivers file is valid and every waiver in it is honoured", () => {
+    const raw = parse(
+      readFileSync("security/policies/waivers.yml", "utf8"),
+    ) as { waivers: unknown[] };
+    const { problems } = validateWaivers(
+      raw.waivers,
+      real,
+      new Date().toISOString().slice(0, 10),
+    );
+    assert.deepEqual(problems, []);
+  });
+
+  test("the ruleset requires the merge gate", () => {
+    assert.ok(required.has("merge gate"));
+  });
+
+  test("every check the policy delegates to is required by the ruleset", () => {
+    const delegated = real.areas.flatMap((item) =>
+      item.evidence.flatMap((evidence) =>
+        evidence.kind === "required_check" ? [evidence.check] : [],
+      ),
+    );
+    for (const check of delegated)
+      assert.ok(
+        required.has(check),
+        `"${check}" is not a required check in the ruleset`,
+      );
+  });
+
+  test("every required check is a real job name, so no PR waits forever on a check that never reports", () => {
+    const jobNames = new Set<string>();
+    for (const file of readdirSync(".github/workflows")) {
+      const workflow = parse(
+        readFileSync(join(".github/workflows", file), "utf8"),
+      ) as {
+        jobs?: Record<string, { name?: string }>;
+      };
+      for (const [id, job] of Object.entries(workflow.jobs ?? {}))
+        jobNames.add(job.name ?? id);
+    }
+    for (const check of required)
+      assert.ok(
+        jobNames.has(check),
+        `required check "${check}" matches no workflow job name`,
+      );
+  });
+
+  test("a docs-only PR touches no area", () => {
+    assert.equal(
+      applicableAreas(real, ["README.md", "docs/qa-strategy/release-gates.md"])
+        .size,
+      0,
+    );
+  });
+
+  test("an auth change applies every P0 area and names authentication directly", () => {
+    const applicable = applicableAreas(real, ["apps/api/app/core/security.py"]);
+    for (const item of real.areas.filter(
+      (candidate) => candidate.tier === "P0",
+    )) {
+      assert.ok(applicable.has(item.name), `${item.name} should apply`);
+    }
+    assert.match(
+      applicable.get("authentication")?.join(" ") ?? "",
+      /touches apps\/api\/app\/core\/security\.py/,
+    );
+  });
+
+  test("a web change also applies the browser P1/P2 areas", () => {
+    const applicable = applicableAreas(real, ["apps/web/src/main.tsx"]);
+    assert.ok(applicable.has("cross_browser_smoke"));
+    assert.ok(applicable.has("visual_regression"));
+  });
+});
+
+// --- CLI -------------------------------------------------------------------
+
+describe("CLI", () => {
+  const cli = "scripts/gates/tier-gate.ts";
+  const node = (args: string[], env: Record<string, string> = {}) =>
+    spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", cli, ...args],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GATE_TODAY: TODAY,
+          GITHUB_STEP_SUMMARY: "",
+          ...env,
+        },
+      },
+    );
+  const workdir = () => {
+    const dir = mkdtempSync(join(tmpdir(), "tier-cli-"));
+    writeFileSync(join(dir, "policy.yml"), POLICY_YAML);
+    writeFileSync(join(dir, "waivers.yml"), "waivers: []\n");
+    return dir;
+  };
+
+  test("plan writes needs_stack for the workflow", () => {
+    const dir = workdir();
+    const output = join(dir, "github-output");
+    writeFileSync(output, "");
+    const result = node(
+      [
+        "plan",
+        "--files",
+        "apps/api/auth.py",
+        "--policy",
+        join(dir, "policy.yml"),
+        "--output",
+        join(dir, "plan.json"),
+      ],
+      { GITHUB_OUTPUT: output },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), "needs_stack=true\n");
+  });
+
+  test("evaluate exits 1 on BLOCK, 0 with --no-fail, and writes JSON and Markdown", () => {
+    const dir = workdir();
+    const common = [
+      "--files",
+      "apps/api/auth.py",
+      "--policy",
+      join(dir, "policy.yml"),
+      "--waivers",
+      join(dir, "waivers.yml"),
+      "--root",
+      dir,
+    ];
+    const blocked = node([
+      "evaluate",
+      ...common,
+      "--output",
+      join(dir, "gate.json"),
+    ]);
+    assert.equal(blocked.status, 1, blocked.stderr);
+    assert.equal(
+      JSON.parse(readFileSync(join(dir, "gate.json"), "utf8")).decision,
+      "BLOCK",
+    );
+    assert.match(
+      readFileSync(join(dir, "gate.md"), "utf8"),
+      /## Merge gate: BLOCK/,
+    );
+    const advisory = node([
+      "evaluate",
+      ...common,
+      "--output",
+      join(dir, "gate2.json"),
+      "--no-fail",
+    ]);
+    assert.equal(advisory.status, 0, advisory.stderr);
+  });
+
+  test("an unreadable waivers file fails closed", () => {
+    const dir = workdir();
+    writeFileSync(join(dir, "waivers.yml"), "waivers: not-a-list\n");
+    const result = node([
+      "evaluate",
+      "--files",
+      "docs/a.md",
+      "--policy",
+      join(dir, "policy.yml"),
+      "--waivers",
+      join(dir, "waivers.yml"),
+      "--output",
+      join(dir, "g.json"),
+    ]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /must contain a "waivers" list/);
+  });
+
+  test("an invalid policy fails closed", () => {
+    const dir = workdir();
+    writeFileSync(
+      join(dir, "policy.yml"),
+      POLICY_YAML.replace("waivable: false", "waivable: true"),
+    );
+    const result = node([
+      "plan",
+      "--files",
+      "docs/a.md",
+      "--policy",
+      join(dir, "policy.yml"),
+      "--output",
+      join(dir, "p.json"),
+    ]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid risk model/);
+  });
+});

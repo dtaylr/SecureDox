@@ -102,3 +102,19 @@ def validation_results_for_document(document_id: str) -> list[dict[str, Any]]:
                 (document_id,),
             )
             return list(cursor.fetchall())
+
+
+def outbox_messages_for_document(document_id: str) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id::text, tenant_id, queue_name, payload,
+                       created_at, published_at, publish_attempts
+                  from outbox_messages
+                 where document_id = %s
+                 order by created_at asc
+                """,
+                (document_id,),
+            )
+            return list(cursor.fetchall())

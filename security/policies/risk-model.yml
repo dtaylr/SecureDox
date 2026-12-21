@@ -96,6 +96,7 @@ merge_gate:
     - .github/workflows/merge-gate.yml
     - .github/workflows/security-gates.yml
     - .github/workflows/release-gates.yml
+    - .github/workflows/quality-checks.yml
     - .github/rulesets/**
     - package.json
 
@@ -128,6 +129,9 @@ areas:
       - tests/security/**
     evidence:
       - kind: junit
+        report: reports/junit-unit.xml
+        tests: [apps.api.tests.test_security]
+      - kind: junit
         report: reports/junit-security.xml
         tests: [test_authentication]
       - kind: junit
@@ -155,12 +159,15 @@ areas:
         tests:
           - test_get_document_enforces_ownership
           - test_get_audit_logs_returns_authorized_records_only
+          - test_tenant_isolation
 
   critical_path_intake:
     owner: QA/SDET
     paths:
       - apps/api/app/api/v1/documents.py
       - apps/api/app/services/**
+      - apps/api/app/db/session.py
+      - apps/api/tests/**
       - apps/worker/**
       - apps/web/**
       - infra/docker/**
@@ -168,6 +175,9 @@ areas:
       - tests/e2e/**
       - tests/security/specs/upload-validation.spec.ts
     evidence:
+      - kind: junit
+        report: reports/junit-unit.xml
+        tests: [apps.api.tests.test_intake, apps.api.tests.test_session_and_outbox]
       - kind: junit
         report: reports/junit-api.xml
         tests:
@@ -243,13 +253,22 @@ areas:
 
   worker_retries:
     owner: Platform/SRE
-    # No suite exercises retry behaviour yet. Until one exists this area
-    # reports "missing" on every worker change (a warning under P1 policy).
+    # Unit tests cover retry, backoff, dead-lettering, poison messages and
+    # the outbox relay; the DB test proves the outbox publishes on the stack.
     paths:
       - apps/worker/worker/processor.py
       - apps/worker/worker/main.py
+      - apps/worker/tests/**
       - apps/api/app/services/queue.py
-    evidence: []
+      - apps/api/app/services/outbox.py
+      - apps/api/app/models/outbox.py
+    evidence:
+      - kind: junit
+        report: reports/junit-unit.xml
+        tests: [apps.worker.tests.test_worker_retries]
+      - kind: junit
+        report: reports/junit-db.xml
+        tests: [test_upload_stages_one_outbox_message_and_publishes_it]
 
   cross_browser_smoke:
     owner: QA/SDET

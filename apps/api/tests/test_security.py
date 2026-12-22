@@ -90,6 +90,8 @@ def test_expiry_is_enforced_beyond_the_skew_allowance() -> None:
 
 def test_alg_none_is_rejected() -> None:
     """The classic bypass: an unsigned token that names its own algorithm."""
+    # Deliberately forged: this test proves decode_token rejects alg=none.
+    # nosemgrep: python.jwt.security.jwt-none-alg.jwt-python-none-alg
     unsigned = jwt.encode(_claims(), key="", algorithm="none")
 
     with pytest.raises(UnauthorizedError):

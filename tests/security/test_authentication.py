@@ -76,12 +76,16 @@ def test_token_with_a_tampered_tenant_claim_is_rejected(api_client: ApiClient) -
 
 
 def test_unsigned_alg_none_token_is_rejected(api_client: ApiClient) -> None:
+    # Deliberately forged: this test proves the API rejects alg=none.
+    # nosemgrep: python.jwt.security.jwt-none-alg.jwt-python-none-alg
     unsigned = jwt.encode(_claims(), key="", algorithm="none")
 
     _assert_generic_401(_get_documents(api_client, unsigned))
 
 
 def test_token_signed_with_another_key_is_rejected(api_client: ApiClient) -> None:
+    # Deliberately forged: an attacker's key, not a real secret. The API must reject it.
+    # nosemgrep: python.jwt.security.jwt-hardcode.jwt-python-hardcoded-secret
     forged = jwt.encode(_claims(), "attacker-controlled-key-" + "x" * 32, algorithm="HS256")
 
     _assert_generic_401(_get_documents(api_client, forged))

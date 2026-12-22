@@ -161,6 +161,26 @@ jobs:
       - name: Container image evidence
         run: make image-scan
 
+      # risk-model.yml requires reports/junit-unit.xml for authentication and
+      # critical_path_intake (P0) and worker_retries (P1). Without it,
+      # "evaluate --all" reports those areas as missing evidence and blocks.
+      # Same install and command as merge-gate.yml's unit job. The venv lives
+      # outside the checkout so the API/worker pins cannot clash with
+      # tests/requirements.txt, and so make sca/sast never scan it. A failure
+      # here leaves the report failing or missing, which the tier policy
+      # step turns into a P0 block.
+      - name: Unit evidence
+        continue-on-error: true
+        env:
+          PYTHONPATH: apps/api:apps/worker
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-unit"
+          "$RUNNER_TEMP/venv-unit/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/venv-unit/bin/pip" install -e packages/shared/python -e packages/observability/python
+          "$RUNNER_TEMP/venv-unit/bin/pip" install -r apps/api/requirements-dev.txt -r apps/worker/requirements-dev.txt
+          "$RUNNER_TEMP/venv-unit/bin/python" -m pytest apps/api/tests apps/worker/tests -v \
+            --junitxml=reports/junit-unit.xml
+
       - name: Start stack
         run: |
           docker compose -f infra/docker/docker-compose.yml --env-file .env \

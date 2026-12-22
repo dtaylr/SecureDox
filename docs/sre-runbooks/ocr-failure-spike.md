@@ -8,7 +8,7 @@ Alert: `OcrFailureSpike`
 - `document_processing_failures_total` increases with OCR-related reasons.
 - Documents move to `FAILED` or repeatedly retry with the same `job_id`.
 - After the last retry the job is parked on `securedox:intake:dead`. Its document stays `EXTRACTING` until the job is replayed.
-- `securedox_job_retries_total` over-counts: each transient failure is counted once by the processor and again when the retry is scheduled, so read it as a trend, not a count.
+- `securedox_job_retries_total` counts retries actually scheduled: a job that fails three times shows 2 retries and 1 dead letter.
 
 ## Trace One Document
 

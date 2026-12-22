@@ -55,6 +55,12 @@ jobs:
       - name: Gate self-tests
         run: yarn test:gates
 
+      # The gates and CI are frozen to security/policies/gate-freeze.json. A
+      # PR that changes a gate file without an approved baseline update fails
+      # here, and the gate job fails closed on a failed plan.
+      - name: Gate freeze check
+        run: yarn -s gate:freeze check
+
       - name: Plan applicable risk areas
         id: plan
         env:

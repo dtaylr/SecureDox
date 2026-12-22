@@ -1,13 +1,13 @@
 # IDOR Attempts Spike
 
-Alert: `SecurityAccessDeniedSpike`
+Alerts: `SecurityAccessDeniedSpike`, `CrossTenantAccessAttempt`
 
 ## Signals
 
 - `security_access_denied_total{reason="forbidden"}` or tenant-scoped `NOT_FOUND` responses increase.
 - Security dashboard shows repeated access denials.
 - API logs include `event_type=http_request`, `user_id`, `tenant_id`, `correlation_id`, `status`, and `error_code`.
-- Limitation: `SecurityAccessDeniedSpike` watches `reason="forbidden"` (403) only. A cross-tenant read returns 404 and does not increment `security_access_denied_total`, so cross-tenant probing shows only as `http_requests_total{route="/api/v1/documents/{document_id}",status="404"}` and does not page.
+- A cross-tenant read returns 404 to the caller but increments `security_access_denied_total{reason="cross_tenant"}` and logs `cross_tenant_access_denied` with the requesting `tenant_id` and the `document_id`. `CrossTenantAccessAttempt` fires on any such attempt; `SecurityAccessDeniedSpike` fires on a sustained rate of `forbidden` or `cross_tenant` denials.
 
 ## Triage
 

@@ -19,8 +19,12 @@ from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import InvalidStateTransitionError, NotFoundError, ValidationError
+from app.core.logging import get_logger
 from app.models import Document
+from securedox_observability import metrics
 from securedox_shared import DocumentStatus, DocumentType
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,13 +68,35 @@ class DocumentRepository:
         """Fetch one document scoped to its tenant.
 
         A document belonging to another tenant raises NotFound, not Forbidden:
-        confirming existence to a non-owner is an enumeration oracle.
+        confirming existence to a non-owner is an enumeration oracle. The
+        attempt is still counted and logged for on-call (see
+        `_record_cross_tenant_attempt`); only the caller is told nothing.
         """
         stmt = select(Document).where(Document.id == document_id, Document.tenant_id == tenant_id)
         document = (await self._session.execute(stmt)).scalar_one_or_none()
         if document is None:
+            await self._record_cross_tenant_attempt(document_id, tenant_id=tenant_id)
             raise NotFoundError("Document not found.")
         return document
+
+    async def _record_cross_tenant_attempt(self, document_id: uuid.UUID, *, tenant_id: str) -> None:
+        """Count a miss that is really another tenant's document.
+
+        Runs on every miss, whether or not another tenant owns the id, so the
+        response time does not tell the caller which case it hit. Feeds
+        security_access_denied_total{reason="cross_tenant"} and the
+        CrossTenantAccessAttempt alert (docs/sre-runbooks/security/idor-attempts-spike.md).
+        """
+        stmt = select(Document.tenant_id).where(Document.id == document_id)
+        owner = (await self._session.execute(stmt)).scalar_one_or_none()
+        if owner is not None and owner != tenant_id:
+            metrics.security_access_denied_total.labels(reason="cross_tenant").inc()
+            logger.warning(
+                "cross_tenant_access_denied",
+                document_id=str(document_id),
+                tenant_id=tenant_id,
+                event_type="security",
+            )
 
     async def find_by_checksum(self, checksum: str, *, tenant_id: str) -> Document | None:
         """Dedupe lookup, matching the `(tenant_id, checksum)` unique index."""

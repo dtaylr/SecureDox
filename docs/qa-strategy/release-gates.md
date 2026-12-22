@@ -171,20 +171,15 @@ The scenarios stop, kill and recreate services, so they only run with
 They run last in the merge gate's evidence job when a PR touches
 `extended_chaos`, and last in the release lane on `main`.
 
-Known gaps, measured on 2026-12-22 and recorded as strict xfails (they fail
-once fixed, so the marker gets removed and the test becomes evidence):
+A scenario that exposes an unfixed bug is recorded under `known_gaps` in the
+catalogue as a strict xfail: it is not evidence, and it fails once the bug is
+fixed, so the marker gets removed and the test is added to the evidence. The
+two worker job-loss scenarios went through that cycle (fixed in 326dc1d).
 
-- The worker loses a job it has already taken when it dies: one being
-  extracted, or one waiting out a retry backoff. The document stays
-  `EXTRACTING` in neither queue. `docs/sre-runbooks/intake-queue-outage.md`
-  has the recovery steps.
-
-Measured and documented in the runbooks, not asserted:
-
-- A cross-tenant 404 does not increment `security_access_denied_total`, and
-  `SecurityAccessDeniedSpike` watches 403s only, so cross-tenant probing
-  does not page.
-- `securedox_job_retries_total` counts each retry twice.
+The scenarios also pin two observability fixes: a cross-tenant read is
+counted as `security_access_denied_total{reason="cross_tenant"}` and alerts
+through `CrossTenantAccessAttempt`, and `securedox_job_retries_total` counts
+each scheduled retry once.
 
 ### Making it required
 
@@ -242,8 +237,8 @@ Settings > Code security.
   is a second maintainer.
 - `visual_regression` and `exploratory_edge_cases` (both P2) have no
   automated evidence yet. They report "missing", which P2 ignores.
-- `extended_chaos` (P2) has evidence, but two of its scenarios are known
-  gaps, not passes. See "Chaos scenarios" below.
+- `extended_chaos` (P2) runs only when a PR touches it, and in the release
+  lane. See "Chaos scenarios" below.
 - `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
   shared CI runners, so its p95 is noisier than a dedicated environment.
   The release lane runs the longer load profile.

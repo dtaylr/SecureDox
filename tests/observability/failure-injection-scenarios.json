@@ -17,7 +17,8 @@
       "injection": "Run the worker with OCR_PROVIDER=vendor and an OCR_VENDOR_URL nothing listens on.",
       "expected_signals": [
         "securedox_ocr_failures_total",
-        "document_processing_failures_total"
+        "document_processing_failures_total",
+        "securedox_job_retries_total"
       ],
       "tests": ["test_ocr_vendor_outage_dead_letters_then_replays"]
     },
@@ -77,9 +78,7 @@
         "securedox_queue_depth"
       ],
       "tests": [
-        "test_jobs_queued_while_worker_is_down_are_processed_after_restart"
-      ],
-      "known_gaps": [
+        "test_jobs_queued_while_worker_is_down_are_processed_after_restart",
         "test_job_in_flight_survives_a_worker_kill",
         "test_job_waiting_on_retry_backoff_survives_a_worker_restart"
       ]

@@ -25,21 +25,34 @@ Covers two failures: Redis (the intake queue) is down, or the worker dies.
 - Do not replay outbox rows by hand. The worker's outbox relay publishes rows older than 30 seconds every 10 seconds.
 - A job that ended on the dead-letter queue can be replayed once the cause is fixed: `redis-cli LMOVE securedox:intake:dead securedox:intake LEFT RIGHT`.
 
-## Known gap: jobs the worker had already taken
+## Jobs the worker had already taken
 
-If the worker dies while it is processing a job, or while a job waits out a retry backoff, that job is lost. The worker takes jobs with BLPOP, which removes them from Redis, and holds a pending retry in memory. The document stays `EXTRACTING` and is in neither queue, and its outbox row is already marked published. tests/chaos/test_worker_crash.py reproduces both cases as strict xfails.
+A job the worker has taken sits in that worker's processing list
+(`securedox:intake:processing:<consumer>`) until its outcome is recorded, and a
+scheduled retry sits in `securedox:intake:delayed` (scored by the epoch second it
+is due). Each worker refreshes `securedox:intake:heartbeat:<consumer>` (TTL 15
+seconds). When a worker dies, another one moves its processing list back to the
+head of the queue once the heartbeat expires, and logs
+`dead_consumer_jobs_recovered`. No manual step is needed.
 
-To find affected documents, look for documents in `EXTRACTING` that are not in either queue:
+To inspect:
 
-```sql
-select id, tenant_id, updated_at from documents
- where status = 'EXTRACTING' and updated_at < now() - interval '10 minutes';
+```sh
+redis-cli SMEMBERS securedox:intake:consumers
+redis-cli LRANGE securedox:intake:processing:<consumer> 0 -1
+redis-cli ZRANGE securedox:intake:delayed 0 -1 WITHSCORES
 ```
 
-Requeue each one by pushing its outbox payload back onto the queue:
+If no worker is running, nothing is recovered: start one. A job that crashes the
+worker every time is requeued every time; look for the same `document_id` in
+repeated `dead_consumer_jobs_recovered` lines and dead-letter it by hand.
+
+Documents stuck in `EXTRACTING` from before this change (326dc1d) can be
+requeued from their outbox payload:
 
 ```sql
-select payload from outbox_messages where document_id = '<id>';
+select o.payload from outbox_messages o join documents d on d.id = o.document_id
+ where d.status = 'EXTRACTING' and d.updated_at < now() - interval '10 minutes';
 ```
 
 ```sh
@@ -54,4 +67,4 @@ redis-cli RPUSH securedox:intake '<payload>'
 
 ## Failure Injection Drill
 
-Run `make test-chaos` (or `tests/chaos/run-scenarios.sh -k "queue_outage or worker_crash"`). The queue outage scenario stops Redis, uploads a document and checks that the outbox relays it once Redis is back. The worker crash scenario kills the worker with jobs queued and checks that they are processed after the restart. Confirm the correlation_id of each upload appears in the worker's `job_complete` log line.
+Run `make test-chaos` (or `tests/chaos/run-scenarios.sh -k "queue_outage or worker_crash"`). The queue outage scenario stops Redis, uploads a document and checks that the outbox relays it once Redis is back. The worker crash scenarios kill the worker with jobs queued, with a job in flight, and during a retry backoff, and check that every job is processed. Confirm the correlation_id of each upload appears in the worker's `job_complete` log line.

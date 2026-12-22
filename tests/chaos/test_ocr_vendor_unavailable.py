@@ -47,6 +47,9 @@ def test_ocr_vendor_outage_dead_letters_then_replays(acme: ApiClient) -> None:
         processing_failures = stack.metric(
             stack.WORKER_METRICS_URL, "document_processing_failures_total", reason="transport"
         )
+        retries = stack.metric(
+            stack.WORKER_METRICS_URL, "securedox_job_retries_total", reason="transport"
+        )
         dead_lettered = stack.metric(
             stack.WORKER_METRICS_URL, "securedox_jobs_processed_total", outcome="dead_lettered"
         )
@@ -60,6 +63,8 @@ def test_ocr_vendor_outage_dead_letters_then_replays(acme: ApiClient) -> None:
     assert failures >= MAX_ATTEMPTS, f"securedox_ocr_failures_total={failures}"
     assert processing_failures >= MAX_ATTEMPTS, f"failures_total={processing_failures}"
     assert dead_lettered >= 1
+    # Attempts 1 and 2 were retried; attempt 3 was dead-lettered, not retried.
+    assert retries == MAX_ATTEMPTS - 1, f"securedox_job_retries_total={retries}"
     assert stuck["status"] != "VALIDATED"
 
     # Recovery: the worker is back on the healthy adapter. Replaying the parked

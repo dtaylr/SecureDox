@@ -2,17 +2,15 @@
 
 A northwind-health admin repeatedly requests an acme-lending document. Each
 attempt must be a 404 (never 403, which would confirm the document exists),
-must be visible to on-call in http_requests_total, and must leave no audit
-event or change behind. Token-less requests must be counted as denials.
-
-Known gap, measured on 2026-12-22: a cross-tenant 404 does not increment
-security_access_denied_total, and the SecurityAccessDeniedSpike alert only
-watches reason="forbidden" (403). Cross-tenant probing is therefore visible on
-the dashboard as 404s but does not page anyone.
+must be counted as security_access_denied_total{reason="cross_tenant"} (which
+the CrossTenantAccessAttempt alert reads), and must leave no audit event or
+change behind. A request for an id no tenant owns is a plain 404 and is not
+counted. Token-less requests must be counted as denials.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import httpx
@@ -27,6 +25,10 @@ from tests.helpers.document_factory import document_fixture
 ATTEMPTS = 3
 DOCUMENT_ROUTE = "/api/v1/documents/{document_id}"
 API_METRICS = f"{stack.API_URL}/metrics"
+
+
+def _cross_tenant_count() -> float:
+    return stack.metric(API_METRICS, "security_access_denied_total", reason="cross_tenant")
 
 
 def _not_found_count() -> float:
@@ -44,6 +46,7 @@ def test_cross_tenant_reads_are_404_counted_and_leave_no_trace(acme: ApiClient) 
     northwind = ApiClient(base_url=acme.base_url)
     northwind.login(user_factory.test_user("admin", tenant_id="northwind-health"))
     not_found_before = _not_found_count()
+    cross_tenant_before = _cross_tenant_count()
 
     for _ in range(ATTEMPTS):
         response = northwind.get_document_response(document_id)
@@ -51,6 +54,12 @@ def test_cross_tenant_reads_are_404_counted_and_leave_no_trace(acme: ApiClient) 
         assert before["original_filename"] not in response.text
 
     assert _not_found_count() - not_found_before >= ATTEMPTS
+    assert _cross_tenant_count() - cross_tenant_before == ATTEMPTS
+
+    # Control: an id nobody owns is the same 404 to the caller, but no alarm.
+    unknown = northwind.get_document_response(str(uuid.uuid4()))
+    assert unknown.status_code == 404, unknown.text
+    assert _cross_tenant_count() - cross_tenant_before == ATTEMPTS
     assert audit_events_for_document(document_id) == events_before
     # The whole detail, fields and rule outcomes included, is unchanged.
     assert acme.get_document(document_id) == before

@@ -152,6 +152,10 @@ areas:
       - tests/api/test_document_boundaries.py
       - tests/security/specs/authorization-idor.spec.ts
     evidence:
+      # Cross-tenant misses stay 404 but are counted for on-call.
+      - kind: junit
+        report: reports/junit-unit.xml
+        tests: [apps.api.tests.test_cross_tenant_lookup]
       - kind: playwright
         report: tests/reports/security-playwright-results.json
         specs: [authorization-idor.spec.ts]
@@ -335,9 +339,9 @@ areas:
     owner: Platform/SRE
     # Fault injection against the running stack (tests/chaos, make test-chaos).
     # One test per scenario in tests/observability/failure-injection-scenarios.json;
-    # tests/observability/test_sre_assets.py keeps the two lists in step. The
-    # catalogue's known_gaps are strict xfails, which count as skipped, so they
-    # are deliberately not listed here.
+    # tests/observability/test_sre_assets.py keeps the two lists in step. A
+    # catalogue entry under known_gaps is a strict xfail, which counts as
+    # skipped, so it must not be listed here until it is fixed.
     paths:
       - tests/chaos/**
       - tests/observability/failure-injection-scenarios.json
@@ -360,3 +364,5 @@ areas:
           - test_release_scorecard_counts_the_finding_as_a_security_failure
           - test_upload_during_queue_outage_is_relayed_after_recovery
           - test_jobs_queued_while_worker_is_down_are_processed_after_restart
+          - test_job_in_flight_survives_a_worker_kill
+          - test_job_waiting_on_retry_backoff_survives_a_worker_restart

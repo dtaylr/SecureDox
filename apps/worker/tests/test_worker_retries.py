@@ -11,11 +11,13 @@ import asyncio
 import json
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from worker_fakes import make_job
 
+from securedox_observability import metrics
 from securedox_shared import DocumentStatus, IntakeJob
 from worker.main import Worker
 from worker.ocr import OcrError
@@ -185,3 +187,44 @@ async def test_relay_loop_runs_until_stop_is_requested(
 
     assert publish.await_count >= 1
     assert uuid.UUID(str(make_job().document_id))  # sanity: job factory stays valid
+
+
+# --- securedox_job_retries_total counts retries, not failures ----------------
+
+
+def _retries(reason: str) -> float:
+    value = metrics.REGISTRY.get_sample_value("securedox_job_retries_total", {"reason": reason})
+    return value or 0.0
+
+
+async def test_a_transient_ocr_failure_is_not_counted_as_a_retry_by_the_processor() -> None:
+    # The consumer decides whether a failure becomes a retry or a dead letter,
+    # so only the consumer counts retries. Counting here too doubled the metric.
+    processor = DocumentProcessor(storage=AsyncMock(), ocr=AsyncMock(), rules=AsyncMock())
+    processor._ocr.name = "vendor"
+    processor._load = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(status=DocumentStatus.QUEUED, id=uuid.uuid4())
+    )
+    processor._fetch_and_verify = AsyncMock(return_value=b"%PDF")  # type: ignore[method-assign]
+    processor._extract = AsyncMock(  # type: ignore[method-assign]
+        side_effect=OcrError("vendor down", kind="unit_transport")
+    )
+    before = _retries("unit_transport")
+
+    with pytest.raises(OcrError):
+        await processor.process(AsyncMock(), make_job())
+
+    assert _retries("unit_transport") == before
+
+
+async def test_three_failed_attempts_count_two_retries(worker: Worker) -> None:
+    # Attempts 1 and 2 are retried; attempt 3 exhausts the budget (3) and is
+    # dead-lettered, which is not a retry.
+    worker._processor.error = OcrError("down", kind="unit_budget")  # type: ignore[attr-defined]
+    before = _retries("unit_budget")
+
+    for attempt in (1, 2, 3):
+        await worker._handle(make_job(attempt=attempt))
+
+    assert _retries("unit_budget") == before + 2
+    assert len(await _queued(worker, "unit:intake:dead")) == 1

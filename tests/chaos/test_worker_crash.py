@@ -3,26 +3,18 @@
 The worker is SIGKILLed (no shutdown handler runs, as in an OOM kill).
 
 * Jobs queued while it is down must wait in Redis and be processed once it
-  is back. This holds today.
+  is back.
 * Jobs the worker had already taken must survive too: the one being
-  extracted, and one waiting out a retry backoff. Neither does today; both
-  were measured on 2026-12-22. The worker takes a job with BLPOP, which
-  removes it from Redis, and holds a pending retry in an in-process asyncio
-  task, so either job dies with the process. The document stays EXTRACTING,
-  in neither the intake queue nor the dead-letter queue, and the outbox has
-  already marked it published, so the relay never resends it.
-
-The two known gaps are strict xfails: they document the gap, keep the suite
-honest, and turn into failures once the worker is fixed, so the marker gets
-removed and the test is added to the extended_chaos evidence.
+  extracted, and one waiting out a retry backoff. Until 326dc1d both were
+  lost (BLPOP, and a retry held in an asyncio sleep): the document stayed
+  EXTRACTING in neither queue. Now a taken job sits in the consumer's
+  processing list, a retry in a Redis sorted set, and a dead consumer's jobs
+  are requeued once its heartbeat expires (apps/worker/worker/main.py).
 """
 
 from __future__ import annotations
 
-import time
-
 import httpx
-import pytest
 
 from tests.chaos import stack
 from tests.helpers.api_client import ApiClient
@@ -34,21 +26,9 @@ QUEUED_WHILE_DOWN = 3
 #: TEST-NET-1 (RFC 5737): never routed, so the vendor connect hangs until its
 #: 5s connect timeout. That holds a job in flight long enough to kill it.
 BLACKHOLE_VENDOR = {"OCR_PROVIDER": "vendor", "OCR_VENDOR_URL": "http://192.0.2.1"}
-#: How long a lost job is given to reappear after the restart.
-RECOVERY_SECONDS = 45
-
-
-class JobLostError(AssertionError):
-    """The document is unfinished and its job is in neither queue."""
-
-
-#: Only JobLostError counts as the known gap: a broken setup (compose error,
-#: wait timeout) fails the test instead of passing as an expected failure.
-KNOWN_JOB_LOSS = pytest.mark.xfail(
-    strict=True,
-    raises=JobLostError,
-    reason="known gap: the worker loses jobs it has taken when it dies (BLPOP, in-memory retry)",
-)
+#: Heartbeat TTL (15s) or the longest backoff used here (15s), plus restart
+#: and processing time, with headroom.
+RECOVERY_SECONDS = 75
 
 
 def test_jobs_queued_while_worker_is_down_are_processed_after_restart(acme: ApiClient) -> None:
@@ -74,19 +54,18 @@ def test_jobs_queued_while_worker_is_down_are_processed_after_restart(acme: ApiC
 
 
 def _assert_recovered(acme: ApiClient, document_id: str) -> None:
-    # Fail fast with the evidence rather than a bare timeout.
-    time.sleep(RECOVERY_SECONDS)
-    document = acme.get_document(document_id)
-    queued = document_id in stack.redis_cli("LRANGE", stack.QUEUE_NAME, "0", "-1")
-    parked = stack.dead_letter_entry(document_id) is not None
-    if not (document["status"] in stack.PROCESSED or queued or parked):
-        raise JobLostError(
-            f"job lost: status={document['status']}, in intake queue={queued}, "
-            f"in dead-letter queue={parked}"
-        )
+    """The document finishes; on timeout, report where its job is."""
+    try:
+        document = stack.wait_for_status(acme, document_id, timeout_seconds=RECOVERY_SECONDS)
+    except AssertionError as exc:
+        queued = document_id in stack.redis_cli("LRANGE", stack.QUEUE_NAME, "0", "-1")
+        parked = stack.dead_letter_entry(document_id) is not None
+        raise AssertionError(
+            f"job not recovered: in intake queue={queued}, in dead-letter queue={parked}"
+        ) from exc
+    assert document["status"] in {"REVIEW_REQUIRED", "VALIDATED"}, document["status"]
 
 
-@KNOWN_JOB_LOSS
 def test_job_in_flight_survives_a_worker_kill(acme: ApiClient) -> None:
     stack.recreate("worker", BLACKHOLE_VENDOR)
     try:
@@ -107,7 +86,6 @@ def test_job_in_flight_survives_a_worker_kill(acme: ApiClient) -> None:
     _assert_recovered(acme, document_id)
 
 
-@KNOWN_JOB_LOSS
 def test_job_waiting_on_retry_backoff_survives_a_worker_restart(acme: ApiClient) -> None:
     # Five retries so attempt 3 is followed by a 15s backoff, long enough to
     # restart the worker inside it.

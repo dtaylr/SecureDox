@@ -37,8 +37,6 @@ htmlcov/
 .coverage
 security/sbom/*.json
 !security/sbom/.gitkeep
-security/evidence/*
-!security/evidence/.gitkeep
 
 # infra state
 *.tfstate

@@ -8,7 +8,7 @@
     ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
     ".github/workflows/release-gates.yml": "a83b68e640ecc113d0f59c1c41902342ce0330b8e430802582fbe6fffdd96154",
     ".github/workflows/security-gates.yml": "74ad1ab9390ae0bba08badbc2e1accd10a6669273baec552e87ca7d05b546b51",
-    ".pre-commit-config.yaml": "d55bcc63a4e113b339b6d19ac428fb825514bd06246d2147df1e78608cdf560d",
+    ".pre-commit-config.yaml": "f9aa9359e8c0c82f973f873c29ad3ac26d4074fc5db4ee92c7457cd65e479fd7",
     "Makefile": "063c8f896529042ce88794cfd5e20e3cda26aa9de9522f82da774871f6cf3bec",
     "package.json#scripts": "862109bacb21d671af232eeabb510c67006c3d595f65de2cb49be4f45bfc74f8",
     "scripts/check-coverage-regression.ts": "6b2b5b17556ff3b003ff7842c4bb5331412fed64dce8239a99c0fd8df4f1b62c",

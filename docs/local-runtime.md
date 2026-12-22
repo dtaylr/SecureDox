@@ -70,6 +70,10 @@ Install hooks once:
 make hooks
 ```
 
+The mypy hook runs CI's exact type check, which needs Python 3.12 on your
+PATH as `python3.12` (on macOS: `brew install python@3.12`). The repo pins
+3.12 in `.python-version`.
+
 Run static security gates:
 
 ```bash

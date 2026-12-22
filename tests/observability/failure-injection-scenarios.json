@@ -3,47 +3,85 @@
     {
       "id": "ocr-degradation-latency",
       "runbook": "docs/sre-runbooks/document-processing-latency.md",
-      "injection": "Run worker with OCR_DEGRADATION_RATE=1.0 and upload fixture documents.",
+      "injection": "Run the worker with OCR_DEGRADATION_RATE=1.0 and upload documents without a fixture block.",
       "expected_signals": [
         "document_processing_duration_seconds",
         "ocr_confidence_score",
         "securedox_queue_depth"
-      ]
+      ],
+      "tests": ["test_ocr_degradation_sends_every_document_to_review"]
     },
     {
       "id": "ocr-vendor-unavailable",
       "runbook": "docs/sre-runbooks/ocr-failure-spike.md",
-      "injection": "Run worker with OCR_PROVIDER=vendor and an invalid OCR_VENDOR_URL.",
+      "injection": "Run the worker with OCR_PROVIDER=vendor and an OCR_VENDOR_URL nothing listens on.",
       "expected_signals": [
         "securedox_ocr_failures_total",
         "document_processing_failures_total"
-      ]
+      ],
+      "tests": ["test_ocr_vendor_outage_dead_letters_then_replays"]
     },
     {
       "id": "release-evidence-missing",
       "runbook": "docs/sre-runbooks/release-gate-failure.md",
-      "injection": "Run release readiness with required evidence intentionally absent.",
+      "injection": "Run the tier gate and the release scorecard with every evidence report absent.",
       "expected_signals": [
         "release_gate_failures_total",
         "critical_path_pass_rate",
         "test_flake_rate"
+      ],
+      "tests": [
+        "test_tier_gate_blocks_release_without_evidence",
+        "test_release_scorecard_is_no_go_without_evidence"
       ]
     },
     {
       "id": "cross-tenant-access-denied",
       "runbook": "docs/sre-runbooks/security/idor-attempts-spike.md",
-      "injection": "Use one tenant token to request another tenant's document.",
+      "injection": "Use one tenant's token to request another tenant's document, and call the API without a token.",
       "expected_signals": [
         "security_access_denied_total",
         "http_requests_total"
+      ],
+      "tests": [
+        "test_cross_tenant_reads_are_404_counted_and_leave_no_trace",
+        "test_unauthenticated_reads_are_counted_as_denials"
       ]
     },
     {
       "id": "secret-detected",
       "runbook": "docs/sre-runbooks/security/secret-detected-in-ci.md",
-      "injection": "Create a throwaway fake token fixture and run the secret scanner.",
+      "injection": "Scan a throwaway generated token with the gitleaks policy and feed the report to the release scorecard.",
+      "expected_signals": ["release_gate_failures_total"],
+      "tests": [
+        "test_secret_scanner_flags_a_planted_token",
+        "test_release_scorecard_counts_the_finding_as_a_security_failure"
+      ]
+    },
+    {
+      "id": "queue-outage-during-upload",
+      "runbook": "docs/sre-runbooks/intake-queue-outage.md",
+      "injection": "Stop Redis, upload a document, then start Redis again.",
       "expected_signals": [
-        "release_gate_failures_total"
+        "securedox_jobs_processed_total",
+        "securedox_queue_depth"
+      ],
+      "tests": ["test_upload_during_queue_outage_is_relayed_after_recovery"]
+    },
+    {
+      "id": "worker-crash-recovery",
+      "runbook": "docs/sre-runbooks/intake-queue-outage.md",
+      "injection": "SIGKILL the worker with jobs queued, with a job in flight, and with a job waiting on retry backoff.",
+      "expected_signals": [
+        "securedox_jobs_processed_total",
+        "securedox_queue_depth"
+      ],
+      "tests": [
+        "test_jobs_queued_while_worker_is_down_are_processed_after_restart"
+      ],
+      "known_gaps": [
+        "test_job_in_flight_survives_a_worker_kill",
+        "test_job_waiting_on_retry_backoff_survives_a_worker_restart"
       ]
     }
   ]

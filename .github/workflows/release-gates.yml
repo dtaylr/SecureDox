@@ -208,6 +208,8 @@ jobs:
           run_evidence ./scripts/run-performance.sh load
           run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml
           run_evidence .venv/bin/qip evaluate
+          # Last: the P2 chaos scenarios stop, kill and recreate stack services.
+          run_evidence env PYTHON=.venv/bin/python ./tests/chaos/run-scenarios.sh
           exit "$status"
 
       - name: QIP shadow assessment (advisory)

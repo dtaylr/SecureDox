@@ -133,12 +133,12 @@ invalid or expired waiver is ignored and the gate says why.
 
 ### Where it runs
 
-| Workflow             | Event              | What it does                                                                      |
-| -------------------- | ------------------ | --------------------------------------------------------------------------------- |
+| Workflow             | Event              | What it does                                                                                  |
+| -------------------- | ------------------ | --------------------------------------------------------------------------------------------- |
 | `merge-gate.yml`     | pull request       | plan, unit tests, start the stack if needed, evaluate; job `merge gate` is the required check |
-| `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required |
-| `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard               |
-| `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks     |
+| `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required             |
+| `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard                           |
+| `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks                 |
 
 Run it locally against reports you already have:
 
@@ -148,6 +148,43 @@ yarn gate:tiers plan --base origin/main --head HEAD
 yarn gate:tiers evaluate --base origin/main --head HEAD --no-fail
 yarn gate:tiers evaluate --all --no-fail     # release view, every area
 ```
+
+### Chaos scenarios
+
+`make test-chaos` (`tests/chaos/run-scenarios.sh`) runs the fault-injection
+scenarios in `tests/observability/failure-injection-scenarios.json` against
+the running stack and writes `reports/junit-chaos.xml`, the evidence for the
+P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
+
+| Scenario                     | Fault                                                        |
+| ---------------------------- | ------------------------------------------------------------ |
+| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                       |
+| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections     |
+| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all          |
+| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads |
+| `secret-detected`            | a generated token through gitleaks and the scorecard         |
+| `queue-outage-during-upload` | Redis stopped during an upload                               |
+| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff  |
+
+The scenarios stop, kill and recreate services, so they only run with
+`SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
+They run last in the merge gate's evidence job when a PR touches
+`extended_chaos`, and last in the release lane on `main`.
+
+Known gaps, measured on 2026-12-22 and recorded as strict xfails (they fail
+once fixed, so the marker gets removed and the test becomes evidence):
+
+- The worker loses a job it has already taken when it dies: one being
+  extracted, or one waiting out a retry backoff. The document stays
+  `EXTRACTING` in neither queue. `docs/sre-runbooks/intake-queue-outage.md`
+  has the recovery steps.
+
+Measured and documented in the runbooks, not asserted:
+
+- A cross-tenant 404 does not increment `security_access_denied_total`, and
+  `SecurityAccessDeniedSpike` watches 403s only, so cross-tenant probing
+  does not page.
+- `securedox_job_retries_total` counts each retry twice.
 
 ### Making it required
 
@@ -203,9 +240,10 @@ Settings > Code security.
   approver nothing stops it. Add CODEOWNERS for `.github/`,
   `security/policies/` and `scripts/gates/` with a required review once there
   is a second maintainer.
-- `visual_regression`, `exploratory_edge_cases` and `extended_chaos` (all
-  P2) have no automated evidence yet. They report "missing", which P2
-  ignores.
+- `visual_regression` and `exploratory_edge_cases` (both P2) have no
+  automated evidence yet. They report "missing", which P2 ignores.
+- `extended_chaos` (P2) has evidence, but two of its scenarios are known
+  gaps, not passes. See "Chaos scenarios" below.
 - `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
   shared CI runners, so its p95 is noisier than a dedicated environment.
   The release lane runs the longer load profile.

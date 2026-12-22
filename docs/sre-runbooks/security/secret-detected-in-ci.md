@@ -30,3 +30,5 @@ Alert Source: security CI and release gate blockers
 ## Failure Injection Drill
 
 Create a local throwaway file containing a fake high-entropy token and run the secret scan. Confirm the pre-commit hook and CI gate block it. Remove the file before committing.
+
+Automated: `tests/chaos/run-scenarios.sh -k secret` runs this drill without writing a file to the repository: it scans a generated token and feeds the report to the release scorecard.

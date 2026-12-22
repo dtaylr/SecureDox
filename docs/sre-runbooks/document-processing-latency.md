@@ -37,3 +37,5 @@ Alert: `DocumentProcessingLatencyHigh`
 ## Failure Injection Drill
 
 Set `OCR_DEGRADATION_RATE=1.0` for the worker in a local stack and upload five fixture documents. Confirm latency and manual-review signals rise, dashboards update, and this runbook identifies the OCR path as the bottleneck.
+
+Automated: `tests/chaos/run-scenarios.sh -k degradation` runs this drill. It uploads documents without a fixture block, because the degradation rate applies only to the mock adapter's synthetic path, and checks that none of them is accepted as `VALIDATED`.

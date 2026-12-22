@@ -743,6 +743,22 @@ describe("real policy", () => {
     assert.ok(applicable.has("cross_browser_smoke"));
     assert.ok(applicable.has("visual_regression"));
   });
+
+  test("a chaos harness change applies extended_chaos and needs the stack", () => {
+    const applicable = applicableAreas(real, [
+      "tests/chaos/test_queue_outage.py",
+    ]);
+    assert.deepEqual([...applicable.keys()], ["extended_chaos"]);
+    assert.equal(needsStack(real, applicable), true);
+  });
+
+  test("a runbook-only change applies nothing and needs no stack", () => {
+    const applicable = applicableAreas(real, [
+      "docs/sre-runbooks/intake-queue-outage.md",
+    ]);
+    assert.equal(applicable.size, 0);
+    assert.equal(needsStack(real, applicable), false);
+  });
 });
 
 // --- CLI -------------------------------------------------------------------
@@ -770,7 +786,7 @@ describe("CLI", () => {
     return dir;
   };
 
-  test("plan writes needs_stack for the workflow", () => {
+  test("plan writes needs_stack and applicable_areas for the workflow", () => {
     const dir = workdir();
     const output = join(dir, "github-output");
     writeFileSync(output, "");
@@ -787,7 +803,35 @@ describe("CLI", () => {
       { GITHUB_OUTPUT: output },
     );
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(output, "utf8"), "needs_stack=true\n");
+    const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+    assert.equal(
+      readFileSync(output, "utf8"),
+      `needs_stack=true\napplicable_areas=${Object.keys(plan.applicable).join(",")}\n`,
+    );
+    assert.ok(Object.keys(plan.applicable).includes("auth"));
+  });
+
+  test("plan writes an empty applicable_areas when nothing applies", () => {
+    const dir = workdir();
+    const output = join(dir, "github-output");
+    writeFileSync(output, "");
+    const result = node(
+      [
+        "plan",
+        "--files",
+        "docs/readme.md",
+        "--policy",
+        join(dir, "policy.yml"),
+        "--output",
+        join(dir, "plan.json"),
+      ],
+      { GITHUB_OUTPUT: output },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(output, "utf8"),
+      "needs_stack=false\napplicable_areas=\n",
+    );
   });
 
   test("evaluate exits 1 on BLOCK, 0 with --no-fail, and writes JSON and Markdown", () => {

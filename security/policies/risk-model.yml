@@ -178,7 +178,8 @@ areas:
     evidence:
       - kind: junit
         report: reports/junit-unit.xml
-        tests: [apps.api.tests.test_intake, apps.api.tests.test_session_and_outbox]
+        tests:
+          [apps.api.tests.test_intake, apps.api.tests.test_session_and_outbox]
       - kind: junit
         report: reports/junit-api.xml
         tests:
@@ -332,6 +333,30 @@ areas:
 
   extended_chaos:
     owner: Platform/SRE
+    # Fault injection against the running stack (tests/chaos, make test-chaos).
+    # One test per scenario in tests/observability/failure-injection-scenarios.json;
+    # tests/observability/test_sre_assets.py keeps the two lists in step. The
+    # catalogue's known_gaps are strict xfails, which count as skipped, so they
+    # are deliberately not listed here.
     paths:
       - tests/chaos/**
-    evidence: []
+      - tests/observability/failure-injection-scenarios.json
+      - apps/worker/worker/main.py
+      - apps/worker/worker/ocr/**
+      - apps/api/app/services/outbox.py
+      - apps/api/app/services/queue.py
+      - infra/docker/docker-compose.yml
+    evidence:
+      - kind: junit
+        report: reports/junit-chaos.xml
+        tests:
+          - test_ocr_degradation_sends_every_document_to_review
+          - test_ocr_vendor_outage_dead_letters_then_replays
+          - test_tier_gate_blocks_release_without_evidence
+          - test_release_scorecard_is_no_go_without_evidence
+          - test_cross_tenant_reads_are_404_counted_and_leave_no_trace
+          - test_unauthenticated_reads_are_counted_as_denials
+          - test_secret_scanner_flags_a_planted_token
+          - test_release_scorecard_counts_the_finding_as_a_security_failure
+          - test_upload_during_queue_outage_is_relayed_after_recovery
+          - test_jobs_queued_while_worker_is_down_are_processed_after_restart

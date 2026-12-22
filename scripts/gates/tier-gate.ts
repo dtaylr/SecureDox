@@ -4,7 +4,8 @@
 //             running stack is needed to produce their evidence.
 //               --base <sha> --head <sha>   (or --files a,b,c)
 //               --output reports/merge-gate-plan.json
-//             Writes needs_stack=true|false to $GITHUB_OUTPUT when set.
+//             Writes needs_stack=true|false and applicable_areas=a,b,c to
+//             $GITHUB_OUTPUT when set.
 //
 //   evaluate  Read the evidence for every applicable area and decide.
 //               --plan reports/merge-gate-plan.json   areas from a plan
@@ -75,13 +76,15 @@ function runPlan(policy: RiskPolicy): void {
   const plan = buildPlan(policy);
   const output = stringArg("output") ?? "reports/merge-gate-plan.json";
   writeJson(output, plan);
+  const areas = Object.keys(plan.applicable);
   if (process.env.GITHUB_OUTPUT) {
+    // applicable_areas lets a workflow run a suite only when its area applies
+    // (merge-gate.yml runs tests/chaos only for extended_chaos).
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `needs_stack=${plan.needs_stack}\n`,
+      `needs_stack=${plan.needs_stack}\napplicable_areas=${areas.join(",")}\n`,
     );
   }
-  const areas = Object.keys(plan.applicable);
   console.log(
     `changed files: ${plan.changed_files === null ? "unknown (fail closed)" : plan.changed_files.length}\n` +
       `applicable areas: ${areas.length > 0 ? areas.join(", ") : "none"}\n` +

@@ -9,7 +9,8 @@ name: merge-gate
 #   plan      diff the PR, pick the applicable areas, decide if the stack is needed
 #   unit      always: service unit tests (no stack), evidence for several areas
 #   evidence  only when needed: start the stack and run the suites that
-#             produce P0/P1 evidence
+#             produce P0/P1 evidence; the P2 chaos scenarios run last, and
+#             only when extended_chaos applies
 #   gate      evaluate the evidence against the policy; this job's name,
 #             "merge gate", is the required status check in
 #             .github/rulesets/main.json
@@ -36,6 +37,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       needs_stack: ${{ steps.plan.outputs.needs_stack }}
+      applicable_areas: ${{ steps.plan.outputs.applicable_areas }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -166,6 +168,17 @@ jobs:
           run_evidence yarn test:e2e
           run_evidence ./scripts/run-performance.sh smoke
           exit "$status"
+
+      # P2 area extended_chaos, only when this PR touches it. The scenarios
+      # stop, kill and recreate stack services, so they run after every other
+      # suite. P2 failures only warn, so a failing scenario never fails this
+      # job; the gate reads reports/junit-chaos.xml and decides.
+      - name: Chaos scenarios (P2)
+        if: contains(format(',{0},', needs.plan.outputs.applicable_areas), ',extended_chaos,')
+        continue-on-error: true
+        env:
+          PYTHON: .venv/bin/python
+        run: ./tests/chaos/run-scenarios.sh
 
       - name: Capture stack logs
         if: always()

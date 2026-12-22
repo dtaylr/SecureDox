@@ -85,7 +85,8 @@ test: test-unit test-api test-db test-security test-ocr test-contract test-obser
 
 .PHONY: test-unit
 test-unit: ## Service unit tests (api + worker)
-	$(PY) -m pytest apps/api/tests apps/worker/tests -m "not integration" \
+	PYTHONPATH=apps/api:apps/worker $(PY) -m pytest apps/api/tests apps/worker/tests \
+	  --junitxml=reports/junit-unit.xml \
 	  --cov=apps/api/app --cov=apps/worker/worker \
 	  --cov-report=xml:reports/coverage-unit.xml --cov-report=term-missing
 

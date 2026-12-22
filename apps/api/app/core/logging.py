@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from typing import Any
 
 import structlog
+
 from securedox_observability import redaction_processor
 
 correlation_id_ctx: ContextVar[str | None] = ContextVar("correlation_id", default=None)

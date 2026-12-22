@@ -65,7 +65,7 @@ jobs:
           # make dep-audit shells out to yarn, so both toolchains have to
           # exist before any scan step runs.
           mkdir -p reports security/sbom
-          yarn install --frozen-lockfile || yarn install
+          yarn install --frozen-lockfile
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
@@ -186,7 +186,7 @@ jobs:
           path: reports
 
       - name: Install gate runner
-        run: yarn install --frozen-lockfile || yarn install
+        run: yarn install --frozen-lockfile
 
       - name: Evaluate release security policy
         run: yarn gate:security

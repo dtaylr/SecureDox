@@ -135,7 +135,8 @@ invalid or expired waiver is ignored and the gate says why.
 
 | Workflow             | Event              | What it does                                                                      |
 | -------------------- | ------------------ | --------------------------------------------------------------------------------- |
-| `merge-gate.yml`     | pull request       | plan, start the stack if needed, evaluate; job `merge gate` is the required check |
+| `merge-gate.yml`     | pull request       | plan, unit tests, start the stack if needed, evaluate; job `merge gate` is the required check |
+| `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required |
 | `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard               |
 | `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks     |
 
@@ -155,6 +156,7 @@ pull request into `main`, blocks force pushes and branch deletion, and
 requires these checks to pass on an up-to-date branch:
 
 - `merge gate`
+- `lint and typecheck`
 - `static security gates`
 - `container image scan`
 - `release security policy`
@@ -182,8 +184,9 @@ To roll back, set the ruleset to Disabled under Settings > Rules > Rulesets.
   approver nothing stops it. Add CODEOWNERS for `.github/`,
   `security/policies/` and `scripts/gates/` with a required review once there
   is a second maintainer.
-- `worker_retries`, `visual_regression`, `exploratory_edge_cases` and
-  `extended_chaos` have no automated evidence yet, and
-  `performance_regression` evidence is not produced in CI. They report
-  "missing", which their tier turns into a warning or nothing.
-- `cross_browser_smoke` runs chromium only.
+- `visual_regression`, `exploratory_edge_cases` and `extended_chaos` (all
+  P2) have no automated evidence yet. They report "missing", which P2
+  ignores.
+- `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
+  shared CI runners, so its p95 is noisier than a dedicated environment.
+  The release lane runs the longer load profile.

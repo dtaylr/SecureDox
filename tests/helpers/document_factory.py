@@ -67,10 +67,13 @@ def document_fixture(
         separators=(",", ":"),
     )
     suffix = unique_suffix or str(time.time_ns())
-    built_content = content or (
-        f"%PDF-1.4\n% SecureDox pytest fixture {suffix}\n"
-        f"SECUREDOX-FIXTURE:{fixture_block}\n%%EOF\n"
-    ).encode()
+    built_content = (
+        content
+        or (
+            f"%PDF-1.4\n% SecureDox pytest fixture {suffix}\n"
+            f"SECUREDOX-FIXTURE:{fixture_block}\n%%EOF\n"
+        ).encode()
+    )
     return DocumentFixture(
         document_type=document_type,
         filename=filename or f"pytest-{document_type.lower()}-{suffix}.pdf",

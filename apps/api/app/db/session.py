@@ -8,7 +8,7 @@ a correlation id, not hold a connection until the pool starves.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -18,6 +18,14 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+#: Key in `session.info` holding callbacks to run once the request commits.
+_AFTER_COMMIT_KEY = "securedox.after_commit"
+
+AfterCommitCallback = Callable[[], Awaitable[None]]
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
@@ -69,8 +77,41 @@ async def get_session() -> AsyncIterator[AsyncSession]:
             yield session
             await session.commit()
         except Exception:
+            discard_after_commit(session)
             await session.rollback()
             raise
+        await run_after_commit(session)
+
+
+def call_after_commit(session: AsyncSession, callback: AfterCommitCallback) -> None:
+    """Run `callback` once this session's transaction has committed.
+
+    For side effects outside the database that must never be visible before
+    the data they describe, such as publishing a queue message. Callbacks are
+    dropped if the transaction rolls back.
+    """
+    session.info.setdefault(_AFTER_COMMIT_KEY, []).append(callback)
+
+
+def discard_after_commit(session: AsyncSession) -> None:
+    """Forget pending callbacks: the transaction they belonged to is gone."""
+    session.info.pop(_AFTER_COMMIT_KEY, None)
+
+
+async def run_after_commit(session: AsyncSession) -> None:
+    """Run and clear the callbacks registered with `call_after_commit`.
+
+    The commit has already happened, so a failing callback must not turn the
+    request into an error: the data is durable and the caller's operation
+    succeeded. Each callback is responsible for leaving a recoverable state
+    (the outbox relay retries an unpublished message), and a failure is logged.
+    """
+    callbacks: list[AfterCommitCallback] = session.info.pop(_AFTER_COMMIT_KEY, [])
+    for callback in callbacks:
+        try:
+            await callback()
+        except Exception as exc:
+            logger.warning("after_commit_callback_failed", error_type=type(exc).__name__)
 
 
 async def dispose_engine() -> None:

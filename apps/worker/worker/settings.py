@@ -29,9 +29,11 @@ class WorkerSettings(BaseSettings):
     service_version: str = "0.1.0"
 
     database_url: PostgresDsn = Field(
-        default="postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        default=PostgresDsn(
+            "postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        )
     )
-    redis_url: RedisDsn = Field(default="redis://localhost:6379/0")
+    redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
     queue_name: str = "securedox:intake"
 
     storage_backend: Literal["local", "s3"] = "local"
@@ -53,6 +55,9 @@ class WorkerSettings(BaseSettings):
     #: Blocking pop timeout. Bounded so a shutdown signal is noticed promptly
     #: instead of after a job finally arrives.
     poll_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    #: How often the outbox relay looks for jobs the API staged but could not
+    #: publish (Redis down, or the API died between commit and publish).
+    outbox_relay_interval_seconds: int = Field(default=10, ge=1, le=300)
 
     metrics_enabled: bool = True
     metrics_port: int = 9100

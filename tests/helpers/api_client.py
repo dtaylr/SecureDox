@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -12,7 +12,9 @@ from tests.helpers.user_factory import TestUser
 
 @dataclass(slots=True)
 class ApiClient:
-    base_url: str = os.getenv("API_BASE_URL", "http://localhost:8000")
+    base_url: str = field(
+        default_factory=lambda: os.getenv("API_BASE_URL", "http://localhost:8000")
+    )
     token: str | None = None
 
     def health(self) -> bool:
@@ -95,7 +97,9 @@ class ApiClient:
         response.raise_for_status()
         return dict(response.json())
 
-    def submit_document(self, document_id: str, note: str = "pytest smoke review") -> dict[str, Any]:
+    def submit_document(
+        self, document_id: str, note: str = "pytest smoke review"
+    ) -> dict[str, Any]:
         response = httpx.post(
             f"{self.base_url}/api/v1/documents/{document_id}/submit",
             json={"note": note},

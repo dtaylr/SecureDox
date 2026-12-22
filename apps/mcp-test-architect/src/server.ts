@@ -109,7 +109,7 @@ if (process.argv.includes("--list-tools")) {
   process.exit(0);
 }
 
-let pending = Buffer.alloc(0);
+let pending: Buffer = Buffer.alloc(0);
 process.stdin.on("data", (chunk: Buffer) => {
   pending = Buffer.concat([pending, chunk]);
   try {

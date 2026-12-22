@@ -15,7 +15,7 @@ export type Action = "block" | "warn" | "ignore";
 
 export type Evidence =
   | { kind: "junit"; report: string; tests: string[] }
-  | { kind: "playwright"; report: string; specs: string[] }
+  | { kind: "playwright"; report: string; specs: string[]; projects?: string[] }
   | { kind: "performance"; report: string }
   | { kind: "required_check"; check: string };
 
@@ -277,7 +277,14 @@ function parseEvidence(item: unknown): Evidence | string {
       if (typeof entry.report !== "string" || !specs || specs.length === 0) {
         return "playwright evidence needs report and a non-empty specs list";
       }
-      return { kind: "playwright", report: entry.report, specs };
+      if (entry.projects === undefined) {
+        return { kind: "playwright", report: entry.report, specs };
+      }
+      const projects = stringList(entry.projects);
+      if (!projects || projects.length === 0) {
+        return "playwright projects, when given, must be a non-empty list";
+      }
+      return { kind: "playwright", report: entry.report, specs, projects };
     }
     case "performance":
       if (typeof entry.report !== "string")
@@ -484,7 +491,7 @@ function summarizeFiles(files: string[]): string {
 // ---------------------------------------------------------------------------
 
 type JUnitCase = { id: string; state: "passed" | "failed" | "skipped" };
-type PlaywrightTest = { file: string; status: string };
+type PlaywrightTest = { file: string; status: string; project: string };
 
 export function evaluateEvidence(
   evidence: Evidence,
@@ -559,8 +566,14 @@ export function parseJUnitCases(xml: string): JUnitCase[] {
   return cases;
 }
 
+/**
+ * Each spec must have run, and passed, in the report. With `projects`, each
+ * spec must have run in every named Playwright project (browser): a spec that
+ * passed in chromium but never ran in webkit is missing evidence for webkit,
+ * not a pass.
+ */
 function evaluatePlaywright(
-  evidence: { report: string; specs: string[] },
+  evidence: { report: string; specs: string[]; projects?: string[] },
   root: string,
 ): EvidenceOutcome {
   const base = { kind: "playwright" as const, ref: evidence.report };
@@ -582,14 +595,21 @@ function evaluatePlaywright(
     };
   }
   const tests = collectPlaywrightTests(report);
+  const selectors = evidence.specs.flatMap((spec) =>
+    evidence.projects
+      ? evidence.projects.map((project) => ({ spec, project }))
+      : [{ spec, project: null as string | null }],
+  );
   return combineSelectors(
     base,
-    evidence.specs.map((spec) => {
+    selectors.map(({ spec, project }) => {
       const matched = tests.filter(
-        (test) => test.file === spec || basename(test.file) === spec,
+        (test) =>
+          (test.file === spec || basename(test.file) === spec) &&
+          (project === null || test.project === project),
       );
       return selectorOutcome(
-        spec,
+        project === null ? spec : `${spec} [${project}]`,
         matched.map((test) =>
           test.status === "skipped"
             ? "skipped"
@@ -612,6 +632,7 @@ export function collectPlaywrightTests(report: unknown): PlaywrightTest[] {
         tests.push({
           file: specFile,
           status: typeof test.status === "string" ? test.status : "unexpected",
+          project: typeof test.projectName === "string" ? test.projectName : "",
         });
       }
     }

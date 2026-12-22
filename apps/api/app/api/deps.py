@@ -13,7 +13,7 @@ Two rules this module exists to enforce:
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Header, Request, params
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,7 +63,7 @@ def require_roles(*roles: str) -> params.Depends:
             raise ForbiddenError("Your role does not permit this operation.")
         return principal
 
-    return Depends(_check)
+    return cast(params.Depends, Depends(_check))
 
 
 def get_storage(request: Request) -> StorageBackend:
@@ -90,6 +90,7 @@ async def get_intake_service(
         queue=queue,
         allowed_mime_types=settings.allowed_mime_types,
         max_upload_bytes=settings.max_upload_bytes,
+        queue_name=settings.queue_name,
     )
 
 

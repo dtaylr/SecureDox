@@ -13,9 +13,13 @@ limitation in an OCR adapter becomes an unexplained accuracy cliff later.
 from __future__ import annotations
 
 import asyncio
-import io
+import csv
 import re
-from typing import Any, Final
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Final
 
 from securedox_shared import RULE_CATALOGUE, DocumentType, ExtractionResult
 from worker.ocr.base import OcrAdapter, OcrError, OcrRequest, OcrTimeoutError, OcrUnprocessableError
@@ -100,37 +104,50 @@ class TesseractOcrAdapter(OcrAdapter):
         )
 
     def _run_tesseract(self, content: bytes, mime_type: str) -> list[tuple[str, float]]:
-        """Blocking call into pytesseract. Returns (word, confidence) pairs."""
-        try:
-            import pytesseract
-            from PIL import Image
-        except ImportError as exc:
+        """Run the local Tesseract binary and return (word, confidence) pairs."""
+        executable = shutil.which("tesseract")
+        if executable is None:
             raise OcrError(
                 "Tesseract support is not installed in this image.",
                 permanent=True,
                 kind="not_installed",
-            ) from exc
+            )
 
         if mime_type == "application/pdf":
             raise OcrUnprocessableError(
                 "The tesseract adapter handles images only; rasterise PDFs first."
             )
 
+        temp_path: Path | None = None
         try:
-            image = Image.open(io.BytesIO(content))
-            data: dict[str, Any] = pytesseract.image_to_data(
-                image, lang=self._language, output_type=pytesseract.Output.DICT
-            )
-        except Exception as exc:
-            raise OcrUnprocessableError(
-                f"Could not decode the image: {type(exc).__name__}"
-            ) from exc
+            with tempfile.NamedTemporaryFile(prefix="securedox-ocr-", suffix=".img") as image:
+                image.write(content)
+                image.flush()
+                temp_path = Path(image.name)
+                result = subprocess.run(  # noqa: S603 - executable is resolved via shutil.which
+                    [executable, str(temp_path), "stdout", "-l", self._language, "tsv"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=self._timeout,
+                )
+        except subprocess.TimeoutExpired as exc:
+            raise OcrTimeoutError(f"Tesseract exceeded {self._timeout}s.") from exc
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise OcrUnprocessableError("Tesseract could not decode the image.") from exc
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
         words: list[tuple[str, float]] = []
-        for text, conf in zip(data.get("text", []), data.get("conf", []), strict=False):
-            cleaned = str(text).strip()
+        for row in csv.DictReader(result.stdout.splitlines(), delimiter="\t"):
+            cleaned = str(row.get("text", "")).strip()
             if cleaned:
-                words.append((cleaned, float(conf)))
+                try:
+                    confidence = float(row.get("conf", "-1"))
+                except (TypeError, ValueError):
+                    confidence = -1.0
+                words.append((cleaned, confidence))
         return words
 
     @staticmethod
@@ -155,10 +172,18 @@ class TesseractOcrAdapter(OcrAdapter):
         return min(max(sum(values) / len(values) / 100.0, 0.0), 1.0)
 
     async def health(self) -> bool:
+        executable = shutil.which("tesseract")
+        if executable is None:
+            return False
         try:
-            import pytesseract
-
-            await asyncio.to_thread(pytesseract.get_tesseract_version)
-        except Exception:
+            await asyncio.to_thread(
+                subprocess.run,
+                [executable, "--version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError):
             return False
         return True

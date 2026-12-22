@@ -35,13 +35,15 @@ class Settings(BaseSettings):
 
     # --- datastores ---
     database_url: PostgresDsn = Field(
-        default="postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        default=PostgresDsn(
+            "postgresql+asyncpg://securedox:securedox_local_pw@localhost:5432/securedox"
+        )
     )
     db_pool_size: int = 10
     db_max_overflow: int = 5
     db_statement_timeout_ms: int = 5_000
 
-    redis_url: RedisDsn = Field(default="redis://localhost:6379/0")
+    redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
     queue_name: str = "securedox:intake"
 
     # --- http ---
@@ -60,6 +62,11 @@ class Settings(BaseSettings):
     auth_jwt_issuer: str = "securedox-local"
     auth_jwt_algorithm: str = "HS256"
     auth_token_ttl_seconds: int = 3600
+    #: Tolerance for clock differences between the instance that issued a
+    #: token and the one verifying it. Without it, a token whose nbf/iat is
+    #: the issuing second is rejected by a verifier whose clock reads a few
+    #: milliseconds earlier (seen as an intermittent 401 right after login).
+    auth_clock_skew_seconds: int = Field(default=30, ge=0, le=300)
 
     # --- storage ---
     storage_backend: Literal["local", "s3"] = "local"

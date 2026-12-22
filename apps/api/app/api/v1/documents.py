@@ -344,9 +344,7 @@ async def submit_reviewed_document(
         DocumentStatus.VALIDATED,
         DocumentStatus.REJECTED,
     ):
-        raise InvalidStateTransitionError(
-            "Only processed documents can be submitted from review."
-        )
+        raise InvalidStateTransitionError("Only processed documents can be submitted from review.")
 
     previous_status = document.status
     if document.status == DocumentStatus.REVIEW_REQUIRED:

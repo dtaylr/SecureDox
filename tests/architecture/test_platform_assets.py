@@ -97,5 +97,10 @@ def test_kubernetes_manifests_have_operational_controls() -> None:
 def test_iac_scans_run_in_ci() -> None:
     workflow = read(".github/workflows/platform-iac.yml")
 
-    for expected in ["make terraform-validate", "make ansible-check", "make iac-scan", "make checkov"]:
+    for expected in [
+        "make terraform-validate",
+        "make ansible-check",
+        "make iac-scan",
+        "make checkov",
+    ]:
         assert expected in workflow

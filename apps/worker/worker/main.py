@@ -14,6 +14,9 @@ Failure handling, in order of preference:
 3. **Unparseable message** → dead-letter immediately. A poison message that
    keeps being requeued starves the queue of real work.
 
+Alongside the consumers runs the **outbox relay**: it publishes intake jobs the
+API committed but could not push to Redis (see `app.services.outbox`).
+
 Shutdown drains: on SIGTERM the loop stops accepting new jobs and finishes the
 one in flight, because a document killed mid-extraction has to be reprocessed
 from the start.
@@ -41,6 +44,8 @@ from app.core.logging import (
     tenant_id_ctx,
 )
 from app.db.session import dispose_engine, get_sessionmaker
+from app.services import outbox
+from app.services.queue import RedisQueue
 from app.services.storage import build_storage
 from securedox_observability import (
     configure_tracing,
@@ -95,6 +100,7 @@ class Worker:
             asyncio.create_task(self._consume(slot), name=f"consumer-{slot}")
             for slot in range(self._settings.worker_concurrency)
         ]
+        consumers.append(asyncio.create_task(self._relay_outbox(), name="outbox-relay"))
         try:
             await asyncio.gather(*consumers)
         finally:
@@ -133,10 +139,30 @@ class Worker:
                 error_code_ctx.reset(error_token)
         logger.debug("consumer_exited", slot=slot)
 
+    async def _relay_outbox(self) -> None:
+        """Publish outbox messages the API left unpublished, until stopped."""
+        queue = RedisQueue(self._redis, self._settings.queue_name)
+        while not self._stopping.is_set():
+            await self.relay_once(queue)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    self._stopping.wait(), timeout=self._settings.outbox_relay_interval_seconds
+                )
+        logger.debug("outbox_relay_exited")
+
+    async def relay_once(self, queue: RedisQueue) -> int:
+        """One relay pass. Never raises: a database blip must not stop the worker."""
+        try:
+            async with self._sessionmaker() as session:
+                return await outbox.publish_pending(session, queue)
+        except Exception as exc:
+            logger.warning("outbox_relay_failed", error_type=type(exc).__name__)
+            return 0
+
     async def _pop(self) -> str | None:
         """Blocking pop with a bounded timeout so shutdown stays responsive."""
         try:
-            result = await self._redis.blpop(  # type: ignore[misc]
+            result = await self._redis.blpop(
                 [self._settings.queue_name], timeout=self._settings.poll_timeout_seconds
             )
         except Exception as exc:
@@ -173,9 +199,9 @@ class Worker:
             error_code_ctx.set(exc.kind)
             await self._retry(job, reason=exc.kind)
         except DocumentNotVisibleError:
-            # Expected when the job wins the race against the API's commit;
-            # the first 1s backoff is normally enough. Not an error, so no
-            # stack trace.
+            # Backstop only: the API publishes after its commit (outbox), so
+            # the row should already be visible. The first 1s backoff is
+            # normally enough. Not an error, so no stack trace.
             error_code_ctx.set("document_not_visible")
             logger.info("document_not_yet_visible", document_id=str(job.document_id))
             await self._retry(job, reason="document_not_visible")
@@ -215,14 +241,12 @@ class Worker:
     async def _requeue_after(self, job: IntakeJob, delay: int) -> None:
         await asyncio.sleep(delay)
         with contextlib.suppress(Exception):
-            await self._redis.rpush(self._settings.queue_name, job.model_dump_json())  # type: ignore[misc]
+            await self._redis.rpush(self._settings.queue_name, job.model_dump_json())
 
     async def _dead_letter(self, payload: str, *, reason: str) -> None:
         """Park a message for operator inspection. Never silently dropped."""
         with contextlib.suppress(Exception):
-            await self._redis.rpush(  # type: ignore[misc]
-                self._settings.dead_letter_queue, payload
-            )
+            await self._redis.rpush(self._settings.dead_letter_queue, payload)
         logger.error("dead_lettered", reason=reason)
 
 

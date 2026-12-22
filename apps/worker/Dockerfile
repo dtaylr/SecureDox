@@ -7,8 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Pinned for Hadolint DL3008. 5.3.0-2 is the bookworm version; the trailing *
+# also accepts a Debian stable or security rebuild of it (5.3.0-2+deb12uN),
+# which replaces the old build on the mirror. Moving the base image off
+# bookworm needs a new pin: apt-cache policy tesseract-ocr
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && apt-get install -y --no-install-recommends 'tesseract-ocr=5.3.0-2*' \
     && rm -rf /var/lib/apt/lists/*
 
 COPY packages/shared/python packages/shared/python

@@ -6,7 +6,7 @@ processor are replaced by doubles, and backoff delays are zeroed.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import fakeredis
 import pytest
@@ -38,15 +38,37 @@ def settings() -> WorkerSettings:
 
 
 @pytest.fixture
-async def worker(
-    settings: WorkerSettings, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[Worker]:
+def redis_server() -> fakeredis.FakeServer:
+    """One Redis shared by every worker in a test, like a real deployment."""
+    return fakeredis.FakeServer()
+
+
+@pytest.fixture
+async def make_worker(
+    settings: WorkerSettings,
+    redis_server: fakeredis.FakeServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[Callable[[], Awaitable[Worker]]]:
+    """Build workers on the shared Redis; each one is a separate process start."""
     # Retry delays are 1 s, 4 s, 15 s in production; zero them so the tests
     # observe the requeue without sleeping.
     monkeypatch.setattr(worker_main, "_BACKOFF_SECONDS", (0, 0, 0, 0, 0))
-    instance = Worker(settings)
-    instance._redis = fakeredis.FakeAsyncRedis(decode_responses=True)
-    instance._processor = FakeProcessor()  # type: ignore[assignment]
-    instance._sessionmaker = _NullSession  # type: ignore[assignment]
-    yield instance
-    await instance._redis.aclose()
+    built: list[Worker] = []
+
+    async def build() -> Worker:
+        instance = Worker(settings.model_copy())
+        instance._redis = fakeredis.FakeAsyncRedis(server=redis_server, decode_responses=True)
+        instance._processor = FakeProcessor()  # type: ignore[assignment]
+        instance._sessionmaker = _NullSession  # type: ignore[assignment]
+        await instance.register()
+        built.append(instance)
+        return instance
+
+    yield build
+    for instance in built:
+        await instance._redis.aclose()
+
+
+@pytest.fixture
+async def worker(make_worker: Callable[[], Awaitable[Worker]]) -> Worker:
+    return await make_worker()

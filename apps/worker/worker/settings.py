@@ -58,6 +58,13 @@ class WorkerSettings(BaseSettings):
     #: How often the outbox relay looks for jobs the API staged but could not
     #: publish (Redis down, or the API died between commit and publish).
     outbox_relay_interval_seconds: int = Field(default=10, ge=1, le=300)
+    #: How often the maintenance loop refreshes this worker's heartbeat, moves
+    #: due retries back onto the queue, and recovers jobs of dead workers.
+    maintenance_interval_seconds: float = Field(default=1.0, gt=0, le=30)
+    #: A worker whose heartbeat is older than this is presumed dead, and the
+    #: jobs it had taken are put back on the queue. Must comfortably exceed
+    #: the maintenance interval, or a busy but live worker would be reaped.
+    consumer_heartbeat_ttl_seconds: int = Field(default=15, ge=3, le=300)
 
     metrics_enabled: bool = True
     metrics_port: int = 9100
@@ -65,6 +72,23 @@ class WorkerSettings(BaseSettings):
     @property
     def dead_letter_queue(self) -> str:
         return f"{self.queue_name}:dead"
+
+    @property
+    def delayed_queue(self) -> str:
+        """Sorted set of retries, scored by the epoch second they are due."""
+        return f"{self.queue_name}:delayed"
+
+    @property
+    def consumers_key(self) -> str:
+        """Set of consumer ids that have registered a processing list."""
+        return f"{self.queue_name}:consumers"
+
+    def processing_queue(self, consumer_id: str) -> str:
+        """Jobs one consumer has taken and not yet finished."""
+        return f"{self.queue_name}:processing:{consumer_id}"
+
+    def heartbeat_key(self, consumer_id: str) -> str:
+        return f"{self.queue_name}:heartbeat:{consumer_id}"
 
 
 @lru_cache

@@ -254,8 +254,10 @@ areas:
 
   worker_retries:
     owner: Platform/SRE
-    # Unit tests cover retry, backoff, dead-lettering, poison messages and
-    # the outbox relay; the DB test proves the outbox publishes on the stack.
+    # Unit tests cover retry, backoff, dead-lettering, poison messages, the
+    # outbox relay, and at-least-once delivery across a worker crash or
+    # restart (test_worker_delivery); the DB test proves the outbox publishes
+    # on the stack.
     paths:
       - apps/worker/worker/processor.py
       - apps/worker/worker/main.py
@@ -266,7 +268,9 @@ areas:
     evidence:
       - kind: junit
         report: reports/junit-unit.xml
-        tests: [apps.worker.tests.test_worker_retries]
+        tests:
+          - apps.worker.tests.test_worker_retries
+          - apps.worker.tests.test_worker_delivery
       - kind: junit
         report: reports/junit-db.xml
         tests: [test_upload_stages_one_outbox_message_and_publishes_it]

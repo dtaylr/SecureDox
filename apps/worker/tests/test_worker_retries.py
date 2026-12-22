@@ -22,13 +22,9 @@ from worker.ocr import OcrError
 from worker.processor import DocumentNotVisibleError, DocumentProcessor, ProcessingOutcome
 
 
-async def _drain_background_tasks() -> None:
-    """Let the detached `_requeue_after` tasks finish."""
-    for _ in range(5):
-        await asyncio.sleep(0)
-    pending = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
-    if pending:
-        await asyncio.wait(pending, timeout=2)
+async def _promote(worker: Worker) -> None:
+    """Move retries that are due (all of them: backoff is zeroed) onto the queue."""
+    await worker.promote_due_retries()
 
 
 async def _queued(worker: Worker, name: str) -> list[str]:
@@ -40,7 +36,7 @@ async def test_document_not_visible_is_retried_with_the_next_attempt(worker: Wor
     job = make_job()
 
     await worker._handle(job)
-    await _drain_background_tasks()
+    await _promote(worker)
 
     requeued = [IntakeJob.model_validate_json(raw) for raw in await _queued(worker, "unit:intake")]
     assert [(j.document_id, j.attempt) for j in requeued] == [(job.document_id, 2)]
@@ -51,7 +47,7 @@ async def test_transient_ocr_failure_is_retried(worker: Worker) -> None:
     worker._processor.error = OcrError("vendor timeout", kind="timeout")  # type: ignore[attr-defined]
 
     await worker._handle(make_job(attempt=2))
-    await _drain_background_tasks()
+    await _promote(worker)
 
     requeued = [IntakeJob.model_validate_json(raw) for raw in await _queued(worker, "unit:intake")]
     assert [j.attempt for j in requeued] == [3]
@@ -61,7 +57,7 @@ async def test_unexpected_exception_is_retried_not_dropped(worker: Worker) -> No
     worker._processor.error = RuntimeError("database blip")  # type: ignore[attr-defined]
 
     await worker._handle(make_job())
-    await _drain_background_tasks()
+    await _promote(worker)
 
     assert len(await _queued(worker, "unit:intake")) == 1
 
@@ -77,7 +73,7 @@ async def test_exhausted_retry_budget_dead_letters_instead_of_dropping(
     job = make_job(attempt=3)  # worker_max_retries is 3
 
     await worker._handle(job)
-    await _drain_background_tasks()
+    await _promote(worker)
 
     assert await _queued(worker, "unit:intake") == []
     dead = await _queued(worker, "unit:intake:dead")
@@ -91,7 +87,7 @@ async def test_successful_job_is_not_requeued(worker: Worker) -> None:
     )
 
     await worker._handle(job)
-    await _drain_background_tasks()
+    await _promote(worker)
 
     assert await _queued(worker, "unit:intake") == []
     assert await _queued(worker, "unit:intake:dead") == []
@@ -109,22 +105,20 @@ async def test_poison_message_goes_straight_to_the_dead_letter_queue(worker: Wor
 async def test_backoff_grows_with_each_attempt(
     worker: Worker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    delays: list[int] = []
-
-    async def record(job: IntakeJob, delay: int) -> None:
-        delays.append(delay)
-
     from worker import main as worker_main
 
     monkeypatch.setattr(worker_main, "_BACKOFF_SECONDS", (1, 4, 15, 60, 120))
-    monkeypatch.setattr(worker, "_requeue_after", record)
+    monkeypatch.setattr(worker_main.time, "time", lambda: 1_000_000.0)
     worker._settings.worker_max_retries = 5
 
     for attempt in (1, 2, 3, 4):
         await worker._retry(make_job(attempt=attempt), reason="timeout")
-    await _drain_background_tasks()
 
-    assert delays == [1, 4, 15, 60]
+    scheduled = await worker._redis.zrange("unit:intake:delayed", 0, -1, withscores=True)
+    by_attempt = {IntakeJob.model_validate_json(raw).attempt: due for raw, due in scheduled}
+    assert by_attempt == {2: 1_000_001.0, 3: 1_000_004.0, 4: 1_000_015.0, 5: 1_000_060.0}
+    # Nothing is on the queue until its backoff has elapsed.
+    assert await _queued(worker, "unit:intake") == []
 
 
 # --- the processor's visibility backstop ------------------------------------

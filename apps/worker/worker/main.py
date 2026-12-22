@@ -5,6 +5,21 @@ and this loop is free to redeliver. The alternative — at-most-once — would m
 a crashed worker silently drops a regulated document, which is not a trade this
 domain permits.
 
+A job is never only in this process's memory:
+
+* **Taken** with BLMOVE into this consumer's processing list, not BLPOP. It
+  leaves that list only in the same Redis transaction that records what
+  happened next (finished, scheduled for retry, or dead-lettered).
+* **Retries** wait in a sorted set scored by due time, not in an asyncio
+  sleep, and the maintenance loop moves them back onto the queue when due.
+* **A dead consumer's jobs are recovered.** Each consumer refreshes a
+  heartbeat key with a TTL; once it expires (SIGKILL, OOM, lost node), any
+  other consumer moves the dead one's processing list back to the head of
+  the queue. A crash does not count against the job's retry budget.
+
+tests/chaos/test_worker_crash.py kills the worker mid-job and mid-backoff to
+prove both survive.
+
 Failure handling, in order of preference:
 
 1. **Transient** (vendor timeout, redis blip) → requeue with an incremented
@@ -14,22 +29,29 @@ Failure handling, in order of preference:
 3. **Unparseable message** → dead-letter immediately. A poison message that
    keeps being requeued starves the queue of real work.
 
-Alongside the consumers runs the **outbox relay**: it publishes intake jobs the
-API committed but could not push to Redis (see `app.services.outbox`).
+Alongside the consumers run the **outbox relay**, which publishes intake jobs
+the API committed but could not push to Redis (see `app.services.outbox`), and
+the **maintenance loop** described above.
 
 Shutdown drains: on SIGTERM the loop stops accepting new jobs and finishes the
 one in flight, because a document killed mid-extraction has to be reprocessed
-from the start.
+from the start. Anything still in the processing list afterwards goes back on
+the queue before the consumer deregisters.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import signal
+import socket
+import time
+import uuid
 
 from pydantic import ValidationError as PydanticValidationError
 from redis.asyncio import Redis
+from redis.exceptions import WatchError
 
 from app.core.logging import (
     configure_logging,
@@ -81,6 +103,10 @@ class Worker:
         )
         self._stopping = asyncio.Event()
         self._sessionmaker = get_sessionmaker()
+        #: Unique per process start, so a restarted worker never adopts the
+        #: processing list of the instance it replaced; it reaps it instead.
+        self.consumer_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._processing = settings.processing_queue(self.consumer_id)
 
     def request_stop(self) -> None:
         """Signal handler: stop after the current job, do not interrupt it."""
@@ -96,21 +122,114 @@ class Worker:
             concurrency=self._settings.worker_concurrency,
             ocr_provider=self._settings.ocr_provider,
         )
+        await self.register()
         consumers = [
             asyncio.create_task(self._consume(slot), name=f"consumer-{slot}")
             for slot in range(self._settings.worker_concurrency)
         ]
         consumers.append(asyncio.create_task(self._relay_outbox(), name="outbox-relay"))
+        consumers.append(asyncio.create_task(self._maintain(), name="maintenance"))
         try:
             await asyncio.gather(*consumers)
         finally:
+            with contextlib.suppress(Exception):
+                await self.deregister()
             await self._redis.aclose()
             await dispose_engine()
             logger.info("worker_stopped")
 
+    # --- consumer registry and recovery ------------------------------------
+
+    async def register(self) -> None:
+        """Announce this consumer and start its heartbeat."""
+        await self._redis.sadd(self._settings.consumers_key, self.consumer_id)
+        await self.heartbeat()
+
+    async def heartbeat(self) -> None:
+        await self._redis.set(
+            self._settings.heartbeat_key(self.consumer_id),
+            str(int(time.time())),
+            ex=self._settings.consumer_heartbeat_ttl_seconds,
+        )
+
+    async def deregister(self) -> None:
+        """Clean shutdown: requeue anything left in flight, then leave."""
+        requeued = await self._requeue_all(self._processing)
+        if requeued:
+            logger.warning("in_flight_jobs_requeued_on_shutdown", count=requeued)
+        await self._redis.delete(self._settings.heartbeat_key(self.consumer_id))
+        await self._redis.srem(self._settings.consumers_key, self.consumer_id)
+
+    async def reap_dead_consumers(self) -> int:
+        """Put the jobs of consumers whose heartbeat expired back on the queue."""
+        recovered = 0
+        consumers = await self._redis.smembers(self._settings.consumers_key)
+        for consumer_id in consumers:
+            if consumer_id == self.consumer_id:
+                continue
+            if await self._redis.exists(self._settings.heartbeat_key(consumer_id)):
+                continue
+            moved = await self._requeue_all(self._settings.processing_queue(consumer_id))
+            await self._redis.srem(self._settings.consumers_key, consumer_id)
+            if moved:
+                logger.warning("dead_consumer_jobs_recovered", consumer=consumer_id, count=moved)
+            recovered += moved
+        return recovered
+
+    async def _requeue_all(self, processing: str) -> int:
+        """Move every job in `processing` to the head of the intake queue."""
+        moved = 0
+        # LMOVE is atomic per job: a job is always in exactly one list, and
+        # two consumers reaping the same list cannot both move one job.
+        while await self._redis.lmove(processing, self._settings.queue_name, "RIGHT", "LEFT"):
+            moved += 1
+        return moved
+
+    async def promote_due_retries(self, now: float | None = None, limit: int = 100) -> int:
+        """Move retries whose backoff has elapsed from the delayed set to the queue."""
+        delayed = self._settings.delayed_queue
+        async with self._redis.pipeline(transaction=True) as pipe:
+            while True:
+                try:
+                    # WATCH makes the read and the move one unit: if another
+                    # consumer promotes first, EXEC aborts and we re-read,
+                    # so a retry is never queued twice or dropped.
+                    await pipe.watch(delayed)
+                    due = await pipe.zrangebyscore(
+                        delayed, "-inf", now if now is not None else time.time(), start=0, num=limit
+                    )
+                    if not due:
+                        await pipe.reset()
+                        return 0
+                    pipe.multi()
+                    pipe.zrem(delayed, *due)
+                    pipe.rpush(self._settings.queue_name, *due)
+                    await pipe.execute()
+                    return len(due)
+                except WatchError:
+                    continue
+
+    async def maintain_once(self) -> None:
+        """One maintenance pass. Never raises: Redis blips must not stop the worker."""
+        try:
+            await self.heartbeat()
+            await self.promote_due_retries()
+            await self.reap_dead_consumers()
+        except Exception as exc:
+            logger.warning("maintenance_failed", error_type=type(exc).__name__)
+
+    async def _maintain(self) -> None:
+        while not self._stopping.is_set():
+            await self.maintain_once()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    self._stopping.wait(), timeout=self._settings.maintenance_interval_seconds
+                )
+        logger.debug("maintenance_exited")
+
     async def _consume(self, slot: int) -> None:
         while not self._stopping.is_set():
-            raw = await self._pop()
+            raw = await self._take()
             if raw is None:
                 continue
 
@@ -127,7 +246,7 @@ class Worker:
             latency_token = latency_ms_ctx.set(None)
             error_token = error_code_ctx.set(None)
             try:
-                await self._handle(job)
+                await self._handle(job, raw)
             finally:
                 correlation_id_ctx.reset(token)
                 tenant_id_ctx.reset(tenant_token)
@@ -159,18 +278,72 @@ class Worker:
             logger.warning("outbox_relay_failed", error_type=type(exc).__name__)
             return 0
 
-    async def _pop(self) -> str | None:
-        """Blocking pop with a bounded timeout so shutdown stays responsive."""
+    async def _take(self) -> str | None:
+        """Move the next job into this consumer's processing list.
+
+        Bounded timeout so shutdown stays responsive. The job stays in Redis
+        (in the processing list) until `_finish` records its outcome.
+        """
         try:
-            result = await self._redis.blpop(
-                [self._settings.queue_name], timeout=self._settings.poll_timeout_seconds
+            result = await self._redis.blmove(
+                self._settings.queue_name,
+                self._processing,
+                self._settings.poll_timeout_seconds,
+                "LEFT",
+                "RIGHT",
             )
         except Exception as exc:
             logger.warning("queue_unavailable", error_type=type(exc).__name__)
             await asyncio.sleep(2)
             return None
-        # `blpop` returns (queue_name, payload) or None on timeout.
-        return result[1] if result else None
+        return str(result) if result is not None else None
+
+    async def _finish_reliably(
+        self,
+        raw: str | None,
+        *,
+        dead_letter: str | None = None,
+        retry: tuple[str, float] | None = None,
+    ) -> None:
+        """`_finish`, retried until Redis accepts it or the worker stops.
+
+        Giving up would leave the job in this live consumer's processing list,
+        where no other consumer reaps it. If the worker stops first, the job
+        is still in that list: `deregister` requeues it, or, if Redis is still
+        unreachable, it is reaped once this consumer's heartbeat expires.
+        """
+        while True:
+            try:
+                await self._finish(raw, dead_letter=dead_letter, retry=retry)
+                return
+            except Exception as exc:
+                logger.warning("job_release_failed", error_type=type(exc).__name__)
+                if self._stopping.is_set():
+                    return
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), timeout=2)
+
+    async def _finish(
+        self,
+        raw: str | None,
+        *,
+        dead_letter: str | None = None,
+        retry: tuple[str, float] | None = None,
+    ) -> None:
+        """Release a taken job, recording its next step in the same transaction.
+
+        `raw` is None when a job is handled without having been taken (tests,
+        replays); then only the next step is written.
+        """
+        async with self._redis.pipeline(transaction=True) as pipe:
+            if dead_letter is not None:
+                pipe.rpush(self._settings.dead_letter_queue, dead_letter)
+            if retry is not None:
+                payload, due = retry
+                pipe.zadd(self._settings.delayed_queue, {payload: due})
+            if raw is not None:
+                pipe.lrem(self._processing, 1, raw)
+            await pipe.execute()
 
     async def _parse(self, raw: str) -> IntakeJob | None:
         try:
@@ -179,38 +352,45 @@ class Worker:
             # Contract violation from the producer. Retrying cannot fix a
             # message that will never parse, so it goes straight to the DLQ.
             logger.error("poison_message", error_count=exc.error_count())
-            await self._dead_letter(raw, reason="unparseable")
+            await self._dead_letter(raw, reason="unparseable", taken=raw)
             return None
 
-    async def _handle(self, job: IntakeJob) -> None:
+    async def _handle(self, job: IntakeJob, raw: str | None = None) -> None:
         try:
             async with self._sessionmaker() as session:
                 outcome = await self._processor.process(session, job)
-            logger.info(
-                "job_complete",
-                document_id=str(job.document_id),
-                status=outcome.status.value,
-                duration_seconds=round(outcome.duration_seconds, 3),
-                latency_ms=round(outcome.duration_seconds * 1000, 3),
-            )
-            status_ctx.set(outcome.status.value)
-            latency_ms_ctx.set(round(outcome.duration_seconds * 1000, 3))
         except OcrError as exc:
             error_code_ctx.set(exc.kind)
-            await self._retry(job, reason=exc.kind)
+            await self._retry(job, reason=exc.kind, taken=raw)
+            return
         except DocumentNotVisibleError:
             # Backstop only: the API publishes after its commit (outbox), so
             # the row should already be visible. The first 1s backoff is
             # normally enough. Not an error, so no stack trace.
             error_code_ctx.set("document_not_visible")
             logger.info("document_not_yet_visible", document_id=str(job.document_id))
-            await self._retry(job, reason="document_not_visible")
+            await self._retry(job, reason="document_not_visible", taken=raw)
+            return
         except Exception as exc:
             error_code_ctx.set(type(exc).__name__)
             logger.exception("job_failed", document_id=str(job.document_id))
-            await self._retry(job, reason=type(exc).__name__)
+            await self._retry(job, reason=type(exc).__name__, taken=raw)
+            return
 
-    async def _retry(self, job: IntakeJob, *, reason: str) -> None:
+        # Outside the try: a Redis failure while releasing a finished job must
+        # not be mistaken for a processing failure and retried.
+        await self._finish_reliably(raw)
+        logger.info(
+            "job_complete",
+            document_id=str(job.document_id),
+            status=outcome.status.value,
+            duration_seconds=round(outcome.duration_seconds, 3),
+            latency_ms=round(outcome.duration_seconds * 1000, 3),
+        )
+        status_ctx.set(outcome.status.value)
+        latency_ms_ctx.set(round(outcome.duration_seconds * 1000, 3))
+
+    async def _retry(self, job: IntakeJob, *, reason: str, taken: str | None = None) -> None:
         """Requeue with backoff, or dead-letter once the budget is spent."""
         if job.attempt >= self._settings.worker_max_retries:
             logger.error(
@@ -219,7 +399,7 @@ class Worker:
                 attempts=job.attempt,
                 reason=reason,
             )
-            await self._dead_letter(job.model_dump_json(), reason=reason)
+            await self._dead_letter(job.model_dump_json(), reason=reason, taken=taken)
             metrics.jobs_processed_total.labels(outcome="dead_lettered").inc()
             return
 
@@ -234,19 +414,13 @@ class Worker:
         )
         metrics.job_retries_total.labels(reason=reason).inc()
 
-        # Delay then requeue. Detached so the consumer takes the next job
-        # instead of blocking a slot for the whole backoff window.
-        asyncio.create_task(self._requeue_after(retried, delay))  # noqa: RUF006
+        # Scheduled in Redis, not in this process: the maintenance loop puts
+        # it back on the queue when due, whichever consumer is alive then.
+        await self._finish_reliably(taken, retry=(retried.model_dump_json(), time.time() + delay))
 
-    async def _requeue_after(self, job: IntakeJob, delay: int) -> None:
-        await asyncio.sleep(delay)
-        with contextlib.suppress(Exception):
-            await self._redis.rpush(self._settings.queue_name, job.model_dump_json())
-
-    async def _dead_letter(self, payload: str, *, reason: str) -> None:
+    async def _dead_letter(self, payload: str, *, reason: str, taken: str | None = None) -> None:
         """Park a message for operator inspection. Never silently dropped."""
-        with contextlib.suppress(Exception):
-            await self._redis.rpush(self._settings.dead_letter_queue, payload)
+        await self._finish_reliably(taken, dead_letter=payload)
         logger.error("dead_lettered", reason=reason)
 
 

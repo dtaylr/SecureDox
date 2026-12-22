@@ -15,12 +15,6 @@ prometheus-client~=0.21.1
 # Vendor OCR adapter
 httpx~=0.28.1
 
-# Local tesseract adapter. Optional at runtime — the adapter raises a clear
-# "not installed" error rather than crashing at import — but included so the
-# worker image can run the tesseract provider without a rebuild.
-pytesseract~=0.3.13
-pillow==13.0.0
-
 # Local workspace packages, installed with `pip install -e` by `make venv`:
 #   packages/shared/python
 #   packages/observability/python

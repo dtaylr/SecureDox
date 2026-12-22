@@ -88,5 +88,5 @@ plugins = ["pydantic.mypy"]
 exclude = ["^\\.venv/", "^node_modules/", "alembic/versions/"]
 
 [[tool.mypy.overrides]]
-module = ["arq.*", "pytesseract.*", "prometheus_client.*"]
+module = ["arq.*", "prometheus_client.*"]
 ignore_missing_imports = true

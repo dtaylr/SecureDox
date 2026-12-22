@@ -124,7 +124,7 @@ class TesseractOcrAdapter(OcrAdapter):
                 image.write(content)
                 image.flush()
                 temp_path = Path(image.name)
-                result = subprocess.run(
+                result = subprocess.run(  # noqa: S603 - executable is resolved via shutil.which
                     [executable, str(temp_path), "stdout", "-l", self._language, "tsv"],
                     check=True,
                     capture_output=True,

@@ -23,9 +23,7 @@ def test_run_tesseract_parses_tsv(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("worker.ocr.tesseract.subprocess.run", fake_run)
 
-    assert adapter._run_tesseract(b"image bytes", "image/png") == [
-        ("Applicant", 87.5)
-    ]
+    assert adapter._run_tesseract(b"image bytes", "image/png") == [("Applicant", 87.5)]
 
 
 def test_run_tesseract_reports_missing_binary(monkeypatch: pytest.MonkeyPatch) -> None:

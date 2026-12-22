@@ -177,6 +177,25 @@ To go live:
 
 To roll back, set the ruleset to Disabled under Settings > Rules > Rulesets.
 
+### Repository security settings
+
+Four settings live in the repository, not in CI: Dependabot alerts,
+Dependabot security updates, secret scanning, and secret scanning push
+protection. CI already scans for secrets and vulnerable dependencies on every
+PR; these settings also cover pushes to any branch and advisories published
+after a merge.
+
+1. Dry run: `scripts/security/apply-repo-security-settings.sh` shows the
+   current state of all four.
+2. Apply: `scripts/security/apply-repo-security-settings.sh --apply` turns on
+   whatever is off, reads the settings back, and exits non-zero if any is
+   still off.
+
+The script only turns settings on, so re-running it is safe. Dependabot fix
+PRs must pass the same required checks as any other PR. No workflow reads
+repository secrets, so those PRs can pass. To turn a setting off, use
+Settings > Code security.
+
 ### Known limits
 
 - The policy and the workflow are read from the PR's own branch. A PR can

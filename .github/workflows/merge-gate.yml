@@ -38,6 +38,9 @@ jobs:
     outputs:
       needs_stack: ${{ steps.plan.outputs.needs_stack }}
       applicable_areas: ${{ steps.plan.outputs.applicable_areas }}
+      # Test selection: the reports the applicable areas read. The evidence
+      # job runs only the suites that write them.
+      reports: ${{ steps.plan.outputs.reports }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -154,33 +157,47 @@ jobs:
           make migrate
           make seed
 
-      # Every suite runs even if an earlier one fails, and a failing suite
-      # does not fail this job: the gate job reads each report and decides
-      # per risk area. A report that is never written counts as missing
-      # evidence, which blocks for P0.
+      # Test selection: a suite runs only when an applicable area reads the
+      # report it writes (the plan's `reports` output); the others are logged
+      # as skipped. Each selected suite runs even if an earlier one fails, and
+      # a failing suite does not fail this job: the gate job reads each report
+      # and decides per risk area. A selected report that is never written
+      # counts as missing evidence, which blocks for P0. tests/gates checks
+      # that every report the policy names has a run_suite line here.
       - name: Generate P0/P1 evidence
         continue-on-error: true
+        env:
+          REPORTS: ${{ needs.plan.outputs.reports }}
         run: |
           status=0
-          run_evidence() {
-            "$@" || status=$?
+          run_suite() {
+            local report="$1"
+            shift
+            case ",${REPORTS}," in
+              *",${report},"*)
+                echo "::group::${report}"
+                "$@" || status=$?
+                echo "::endgroup::"
+                ;;
+              *) echo "skipped, no applicable area reads ${report}: $*" ;;
+            esac
           }
-          run_evidence .venv/bin/python -m pytest tests/api -v --junitxml=reports/junit-api.xml
-          run_evidence .venv/bin/python -m pytest tests/db -v --junitxml=reports/junit-db.xml
-          run_evidence .venv/bin/python -m pytest tests/security -v --junitxml=reports/junit-security.xml
-          run_evidence .venv/bin/python -m pytest tests/ocr -v --junitxml=reports/junit-ocr.xml
-          run_evidence yarn test:security
-          run_evidence yarn test:contract
-          run_evidence yarn test:e2e
-          run_evidence ./scripts/run-performance.sh smoke
+          run_suite reports/junit-api.xml .venv/bin/python -m pytest tests/api -v --junitxml=reports/junit-api.xml
+          run_suite reports/junit-db.xml .venv/bin/python -m pytest tests/db -v --junitxml=reports/junit-db.xml
+          run_suite reports/junit-security.xml .venv/bin/python -m pytest tests/security -v --junitxml=reports/junit-security.xml
+          run_suite reports/junit-ocr.xml .venv/bin/python -m pytest tests/ocr -v --junitxml=reports/junit-ocr.xml
+          run_suite tests/reports/security-playwright-results.json yarn test:security
+          run_suite reports/junit-contract.xml yarn test:contract
+          run_suite tests/reports/playwright-results.json yarn test:e2e
+          run_suite reports/performance-summary.json ./scripts/run-performance.sh smoke
           exit "$status"
 
-      # P2 area extended_chaos, only when this PR touches it. The scenarios
-      # stop, kill and recreate stack services, so they run after every other
-      # suite. P2 failures only warn, so a failing scenario never fails this
-      # job; the gate reads reports/junit-chaos.xml and decides.
+      # P2 area extended_chaos, only when an applicable area reads its report.
+      # The scenarios stop, kill and recreate stack services, so they run
+      # after every other suite. P2 failures only warn, so a failing scenario
+      # never fails this job; the gate reads reports/junit-chaos.xml and decides.
       - name: Chaos scenarios (P2)
-        if: contains(format(',{0},', needs.plan.outputs.applicable_areas), ',extended_chaos,')
+        if: contains(format(',{0},', needs.plan.outputs.reports), ',reports/junit-chaos.xml,')
         continue-on-error: true
         env:
           PYTHON: .venv/bin/python

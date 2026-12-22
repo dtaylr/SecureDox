@@ -112,6 +112,33 @@ When an area applies to a PR:
 - A PR that touches no area (for example docs only) passes without starting
   the stack.
 
+### Test selection
+
+The plan job lists the reports the applicable areas read (`reports` in
+`reports/merge-gate-plan.json` and the job output). The evidence job runs a
+suite only when its report is on that list, and logs each skipped suite with
+the report nobody needed:
+
+| Change                    | Suites that run                                  |
+| ------------------------- | ------------------------------------------------ |
+| docs only                 | none (the stack does not start)                  |
+| `tests/performance/k6/**` | the k6 smoke                                     |
+| `tests/chaos/**`          | the chaos scenarios                              |
+| `tests/contract/**`       | the contract replay                              |
+| any runtime path          | every suite a P0 area reads, plus matching P1/P2 |
+
+- Unit tests always run in their own job; the unit report alone never
+  starts the stack.
+- Selection only decides what runs, never what is judged. A selected suite
+  that fails or never writes its report is missing evidence, which blocks
+  for P0.
+- Runtime changes save little: every P0 area applies to them, and P0 areas
+  read most reports. The gain is for test, harness and performance changes.
+- `yarn test:gates` checks that every report the policy names has a suite in
+  `merge-gate.yml` that writes it, and that no suite is selected for a report
+  no area reads.
+- The release lane runs every suite.
+
 Other rules:
 
 - A test selector that matches no test, or only skipped tests, counts as
@@ -241,4 +268,6 @@ Settings > Code security.
   lane. See "Chaos scenarios" below.
 - `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
   shared CI runners, so its p95 is noisier than a dedicated environment.
-  The release lane runs the longer load profile.
+  The release lane runs the longer load profile (on `main` at 326dc1d:
+  12,418 requests, p95 125.64 ms, 0% errors, against an 800 ms limit). A
+  2-CPU local Docker VM can exceed the limit; judge by the CI artifact.

@@ -23,8 +23,10 @@ import {
   evaluateGate,
   globToRegExp,
   loadRiskPolicy,
+  neededReports,
   needsStack,
   parseRiskPolicy,
+  STACKLESS_REPORTS,
   validateWaivers,
 } from "../../scripts/gates/lib/tier-policy.ts";
 import type {
@@ -333,10 +335,46 @@ describe("which areas a pull request touches", () => {
     assert.ok(!applicable.has("retries"));
   });
 
-  test("a P2-only change does not start the stack", () => {
+  test("a change selects only the reports its applicable areas read", () => {
+    const applicable = applicableAreas(policy, ["apps/worker/ocr/engine.py"]);
+    assert.deepEqual(neededReports(policy, applicable), [
+      "reports/junit-api.xml",
+      "reports/junit-ocr.xml",
+      "reports/junit-security.xml",
+      "tests/reports/security.json",
+    ]);
+    assert.deepEqual(
+      neededReports(policy, applicableAreas(policy, ["docs/guide.md"])),
+      [],
+    );
+  });
+
+  test("an area whose only evidence is a k6 summary still starts the stack", () => {
+    // k6 runs against the stack, so a performance-only change must start it.
+    // Before, only junit and playwright evidence did, so a change to the k6
+    // script itself never produced the k6 summary.
     const applicable = applicableAreas(policy, ["tests/chaos/scenario.sh"]);
     assert.deepEqual([...applicable.keys()], ["chaos"]);
-    assert.equal(needsStack(policy, applicable), false);
+    assert.deepEqual(neededReports(policy, applicable), ["reports/perf.json"]);
+    assert.equal(needsStack(policy, applicable), true);
+  });
+
+  test("the unit report alone does not start the stack", () => {
+    const unitOnly = parseRiskPolicy(
+      POLICY_YAML.replace("P2: { areas: [", "P2: { areas: [unitonly, ").replace(
+        "      - { kind: performance, report: reports/perf.json }\n",
+        "      - { kind: performance, report: reports/perf.json }\n" +
+          "  unitonly:\n" +
+          "    owner: QA\n" +
+          "    paths: [tools/unit/**]\n" +
+          "    evidence:\n" +
+          "      - { kind: junit, report: reports/junit-unit.xml, tests: [t] }\n",
+      ),
+    );
+    const applicable = applicableAreas(unitOnly, ["tools/unit/a.py"]);
+    assert.deepEqual([...applicable.keys()], ["unitonly"]);
+    assert.ok(STACKLESS_REPORTS.has("reports/junit-unit.xml"));
+    assert.equal(needsStack(unitOnly, applicable), false);
   });
 
   test("changing the gate itself applies every P0 area", () => {
@@ -752,6 +790,51 @@ describe("real policy", () => {
     assert.equal(needsStack(real, applicable), true);
   });
 
+  test("a k6 script change runs the k6 smoke and nothing else", () => {
+    const applicable = applicableAreas(real, [
+      "tests/performance/k6/upload.js",
+    ]);
+    assert.deepEqual([...applicable.keys()], ["performance_regression"]);
+    assert.deepEqual(neededReports(real, applicable), [
+      "reports/performance-summary.json",
+    ]);
+    assert.equal(needsStack(real, applicable), true);
+  });
+
+  test("every report the policy names has a selected suite in merge-gate.yml", () => {
+    // The evidence job runs a suite only when the plan lists its report, so
+    // a report with no run_suite line (or chaos step) would never be written
+    // and its areas would fail on missing evidence.
+    const workflow = readFileSync(".github/workflows/merge-gate.yml", "utf8");
+    const suites = new Set(
+      [...workflow.matchAll(/^\s*run_suite (\S+) /gm)].map((m) => m[1]),
+    );
+    const steps = new Set(
+      [...workflow.matchAll(/outputs\.reports\), ',(\S+?),'\)/g)].map(
+        (m) => m[1],
+      ),
+    );
+    const named = new Set(
+      real.areas.flatMap((area) =>
+        area.evidence.flatMap((evidence) =>
+          evidence.kind === "required_check" ? [] : [evidence.report],
+        ),
+      ),
+    );
+    for (const report of named) {
+      if (STACKLESS_REPORTS.has(report)) continue;
+      assert.ok(
+        suites.has(report) || steps.has(report),
+        `no suite in merge-gate.yml writes ${report}`,
+      );
+    }
+    for (const report of [...suites, ...steps])
+      assert.ok(
+        named.has(report),
+        `merge-gate.yml selects ${report}, but no area reads it`,
+      );
+  });
+
   test("a runbook-only change applies nothing and needs no stack", () => {
     const applicable = applicableAreas(real, [
       "docs/sre-runbooks/intake-queue-outage.md",
@@ -786,7 +869,7 @@ describe("CLI", () => {
     return dir;
   };
 
-  test("plan writes needs_stack and applicable_areas for the workflow", () => {
+  test("plan writes needs_stack, applicable_areas and reports for the workflow", () => {
     const dir = workdir();
     const output = join(dir, "github-output");
     writeFileSync(output, "");
@@ -806,9 +889,11 @@ describe("CLI", () => {
     const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
     assert.equal(
       readFileSync(output, "utf8"),
-      `needs_stack=true\napplicable_areas=${Object.keys(plan.applicable).join(",")}\n`,
+      `needs_stack=true\napplicable_areas=${Object.keys(plan.applicable).join(",")}\n` +
+        `reports=${plan.reports.join(",")}\n`,
     );
     assert.ok(Object.keys(plan.applicable).includes("auth"));
+    assert.ok(plan.reports.includes("reports/junit-security.xml"));
   });
 
   test("plan writes an empty applicable_areas when nothing applies", () => {
@@ -830,7 +915,7 @@ describe("CLI", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      "needs_stack=false\napplicable_areas=\n",
+      "needs_stack=false\napplicable_areas=\nreports=\n",
     );
   });
 

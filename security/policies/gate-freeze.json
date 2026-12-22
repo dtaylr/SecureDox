@@ -2,7 +2,7 @@
   "version": 1,
   "files": {
     ".github/rulesets/main.json": "c5ce358907956f6f5dff7e9e13fcc32fdf1d380749532e30d19161488d3f7d56",
-    ".github/workflows/merge-gate.yml": "46deccb74765055343120e61c4ef1e33e26091a6d76e8a600787be1720593700",
+    ".github/workflows/merge-gate.yml": "7b68e07a002d87f7697473bc7c7a9dbbaeeb2038bb64db9fbb97c00b54218f1e",
     ".github/workflows/platform-iac.yml": "b1c099f6ebb8b0dc486ef43dcc88106745f7f90f3c06fc7d35ac67c3ee5e8109",
     ".github/workflows/qip-advisory.yml": "b91be3bb258b708f2e9ec89355249f80c9080933006287c45f84beff209f13ca",
     ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
@@ -16,8 +16,8 @@
     "scripts/gates/apply-main-ruleset.sh": "8322a534192736c995455c3b975a8b2e91708ac075e45ad398e3baaaa41ae13b",
     "scripts/gates/freeze.ts": "ae91eb9db4dbaca681bc73f44bc1e082e68fa66b2486a22f869a5a914b8bd364",
     "scripts/gates/lib/freeze.ts": "dd56ecf899063c8cc076004afe66e859f494b59862b9893975287e2bc6bf0bc1",
-    "scripts/gates/lib/tier-policy.ts": "1c5efa832346c571dab84fcb8d4abb0829a5a8239bbeef5a03030591db2482f8",
-    "scripts/gates/tier-gate.ts": "ba5cbe803e93ea0368f9ed3e7ad90fcd4fc64e0e8fe424616ccec0f85ecc270a",
+    "scripts/gates/lib/tier-policy.ts": "a1896d1e5c43891416db801e1e9fd7feae45b8a4feefd79db711dc9ccb897c8a",
+    "scripts/gates/tier-gate.ts": "bc8ac5c9056868cba4e13397924cc8c2978360bcd27a70adfdf0b3d6e09c0f49",
     "scripts/generate-sbom.sh": "ac53b8f7636d651ac065801daef9c0b8b2b886124774d60d2a7c367c98564e5a",
     "scripts/hooks/check-commit-message.sh": "d49c4c0554e95a465c72b5e0684bd7d577dbb994ae6e82baf84fbce91fa5af7c",
     "scripts/hooks/check-generated-test-approval.sh": "3ce07cb52919ebbdd21ffcb7cd0549a79e0cd06693c86ce304bca08dcb2490e8",
@@ -40,7 +40,7 @@
     "security/trivy/trivy.yaml": "9fd7356f171a36a89f4ccbf5c4b3ec03339294f34ceca1af91d97621631e1504",
     "tests/chaos/run-scenarios.sh": "0d0bc0ba1b312bb49a50ee03a31c71eafbe95af288b2fbcccd53b3b387dd859a",
     "tests/gates/freeze.test.ts": "0445a9c3e7300fe5636a13a11dc7b2ae0a18b6f394e71c9f3baa50875156e7e2",
-    "tests/gates/tier-gate.test.ts": "fba35723c4801623544dc819c5053e1753c96234940caa80daf9d5fc2a9260c2",
+    "tests/gates/tier-gate.test.ts": "f823ba43dfb0cc0eb6687d6a7e3248dca2fbbf7b5e871fec93757e47f6eb9fdf",
     "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
   },
   "snapshot": {

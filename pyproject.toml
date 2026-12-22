@@ -85,8 +85,18 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
+# The repo's own packages, found by path so the pre-commit hook (which cannot
+# install them) checks exactly what CI checks with them installed.
+mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/shared/python:$MYPY_CONFIG_FILE_DIR/packages/observability/python"
 exclude = ["^\\.venv/", "^node_modules/", "alembic/versions/"]
 
 [[tool.mypy.overrides]]
 module = ["arq.*", "prometheus_client.*"]
 ignore_missing_imports = true
+
+# CI installs these packages, so mypy uses their types but reports no errors
+# inside them. Found through mypy_path instead (pre-commit), they would be
+# checked as sources; "silent" keeps both runs reporting the same thing.
+[[tool.mypy.overrides]]
+module = ["securedox_shared", "securedox_shared.*", "securedox_observability", "securedox_observability.*"]
+follow_imports = "silent"

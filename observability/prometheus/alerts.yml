@@ -32,13 +32,25 @@ groups:
           runbook_url: docs/sre-runbooks/release-gate-failure.md
 
       - alert: SecurityAccessDeniedSpike
-        expr: sum(rate(security_access_denied_total{reason="forbidden"}[5m])) > 0.1
+        expr: sum(rate(security_access_denied_total{reason=~"forbidden|cross_tenant"}[5m])) > 0.1
         for: 5m
         labels:
           severity: critical
           service_name: securedox-api
         annotations:
           summary: Authorization denial rate is elevated.
+          runbook_url: docs/sre-runbooks/security/idor-attempts-spike.md
+
+      # The UI never requests another tenant's document, so any attempt is
+      # worth a look; the API still answers 404, so the caller learns nothing.
+      - alert: CrossTenantAccessAttempt
+        expr: sum(increase(security_access_denied_total{reason="cross_tenant"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service_name: securedox-api
+        annotations:
+          summary: A tenant requested another tenant's document.
           runbook_url: docs/sre-runbooks/security/idor-attempts-spike.md
 
       - alert: UploadRejectionSpike

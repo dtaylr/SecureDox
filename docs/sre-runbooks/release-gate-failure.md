@@ -37,3 +37,5 @@ Alert: `ReleaseGateFailure`
 ## Failure Injection Drill
 
 Run `node --experimental-strip-types scripts/release-readiness.ts --no-fail` with scan/test evidence removed. Confirm it produces `NO-GO`, writes `reports/release-readiness.prom`, and increments gate categories in the artifact.
+
+Automated: `tests/chaos/run-scenarios.sh -k evidence` runs this drill, and the tier gate's, in an empty directory.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,3 +117,28 @@ def test_failure_injection_scenarios_are_testable() -> None:
         assert scenario["expected_signals"]
         for signal in scenario["expected_signals"]:
             assert signal in metrics_source
+
+
+def test_every_failure_injection_scenario_is_automated_and_gated() -> None:
+    """Catalogue, chaos tests and the extended_chaos evidence stay in step."""
+    manifest = json.loads(
+        (ROOT / "tests/observability/failure-injection-scenarios.json").read_text()
+    )
+    chaos_source = "\n".join(
+        path.read_text() for path in sorted((ROOT / "tests/chaos").glob("test_*.py"))
+    )
+    risk_model = (ROOT / "security/policies/risk-model.yml").read_text()
+    # extended_chaos is the last area in the file.
+    evidence = risk_model.split("\n  extended_chaos:\n", 1)[1]
+    gated = set(re.findall(r"^\s+- (test_\w+)$", evidence, re.M))
+
+    listed: set[str] = set()
+    for scenario in manifest["scenarios"]:
+        assert scenario["tests"], f"{scenario['id']} has no automated test"
+        for name in [*scenario["tests"], *scenario.get("known_gaps", [])]:
+            assert f"def {name}(" in chaos_source, f"{scenario['id']}: {name} not in tests/chaos"
+        for name in scenario.get("known_gaps", []):
+            assert name not in gated, f"{name} is a strict xfail and cannot be evidence"
+        listed.update(scenario["tests"])
+
+    assert listed == gated

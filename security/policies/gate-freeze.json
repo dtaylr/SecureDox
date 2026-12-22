@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "files": {
+    ".github/rulesets/main.json": "c5ce358907956f6f5dff7e9e13fcc32fdf1d380749532e30d19161488d3f7d56",
+    ".github/workflows/merge-gate.yml": "7b68e07a002d87f7697473bc7c7a9dbbaeeb2038bb64db9fbb97c00b54218f1e",
+    ".github/workflows/platform-iac.yml": "b1c099f6ebb8b0dc486ef43dcc88106745f7f90f3c06fc7d35ac67c3ee5e8109",
+    ".github/workflows/qip-advisory.yml": "b91be3bb258b708f2e9ec89355249f80c9080933006287c45f84beff209f13ca",
+    ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
+    ".github/workflows/release-gates.yml": "a83b68e640ecc113d0f59c1c41902342ce0330b8e430802582fbe6fffdd96154",
+    ".github/workflows/security-gates.yml": "74ad1ab9390ae0bba08badbc2e1accd10a6669273baec552e87ca7d05b546b51",
+    ".pre-commit-config.yaml": "f9aa9359e8c0c82f973f873c29ad3ac26d4074fc5db4ee92c7457cd65e479fd7",
+    "Makefile": "063c8f896529042ce88794cfd5e20e3cda26aa9de9522f82da774871f6cf3bec",
+    "package.json#scripts": "862109bacb21d671af232eeabb510c67006c3d595f65de2cb49be4f45bfc74f8",
+    "scripts/check-coverage-regression.ts": "6b2b5b17556ff3b003ff7842c4bb5331412fed64dce8239a99c0fd8df4f1b62c",
+    "scripts/check-flake-rate.ts": "b8ac1242d71952d38d876d96cd450d50ba941326998d1a6ccfa42db56152554a",
+    "scripts/gates/apply-main-ruleset.sh": "8322a534192736c995455c3b975a8b2e91708ac075e45ad398e3baaaa41ae13b",
+    "scripts/gates/freeze.ts": "ae91eb9db4dbaca681bc73f44bc1e082e68fa66b2486a22f869a5a914b8bd364",
+    "scripts/gates/lib/freeze.ts": "dd56ecf899063c8cc076004afe66e859f494b59862b9893975287e2bc6bf0bc1",
+    "scripts/gates/lib/tier-policy.ts": "a1896d1e5c43891416db801e1e9fd7feae45b8a4feefd79db711dc9ccb897c8a",
+    "scripts/gates/tier-gate.ts": "bc8ac5c9056868cba4e13397924cc8c2978360bcd27a70adfdf0b3d6e09c0f49",
+    "scripts/generate-sbom.sh": "ac53b8f7636d651ac065801daef9c0b8b2b886124774d60d2a7c367c98564e5a",
+    "scripts/hooks/check-commit-message.sh": "d49c4c0554e95a465c72b5e0684bd7d577dbb994ae6e82baf84fbce91fa5af7c",
+    "scripts/hooks/check-generated-test-approval.sh": "3ce07cb52919ebbdd21ffcb7cd0549a79e0cd06693c86ce304bca08dcb2490e8",
+    "scripts/release-readiness.ts": "ec094cdd3d6b6275c47485524a9fd9fe801143580e09687eb30a7aed0d2d0daf",
+    "scripts/run-dependency-audit.sh": "b8fbc24cfdacc2eb50bf63274cdd8cf67d39e698090089bfbc43cd70fc2ffc1b",
+    "scripts/run-performance.sh": "07161b71f8a6b9e03d6b51e925bd14c71eb8377026de7668434681e019d5f016",
+    "scripts/scan-container.sh": "0ff25821012c47046403c70bc8a45fbaf2dbb18162d6c96e5005cb2cb8cb0978",
+    "scripts/security-release-gate.ts": "485c69cc25a36c8fa89940e6078089edb466dce7b117ef8d626d063ace04cc31",
+    "scripts/security/apply-repo-security-settings.sh": "3dcb2a78477db9c91d82c4fbf59ecce1f6c6b97b984c2c349fa2ca9433f20f7e",
+    "scripts/security/merge-trivy-reports.mjs": "3fd0dc420344f501563bf74ed9ee5b7ef44001747185acd9ee3315ce4eaf3f62",
+    "security/gitleaks/gitleaks.toml": "a97801cbfb37575cfc83b9acb37b5a070665d83bfcb9eb3a8c8a5c941d449f46",
+    "security/policies/container-policy.yml": "856135a137cca45274ba956c798ec5aba476dc210dc57cb453e00a61a1b2f1a1",
+    "security/policies/dependency-policy.yml": "ece6bd5d7907141dcb54c6b90b586d6a0f4c44fe0f892f8a218b5a351d4964a9",
+    "security/policies/mcp-test-architect-policy.yml": "6e97a7b0e6bcd894a31bba1755944950ac04a2c56820068d0b16e07149979101",
+    "security/policies/release-security-policy.yml": "226a63caf8e1f2403f223ae6f6f8866f45d5c1687b487a2e78476779e481b274",
+    "security/policies/risk-model.yml": "8f8545b41fa6e9674f97445ee2dc2eacf0c6c1351887162caa2eb73b18a3d8ae",
+    "security/policies/waivers.yml": "195d40a56f21425cf306e1a1e7272b90f6729d898acff9e23550e723d6835e91",
+    "security/semgrep/rules.yml": "3291ee7a2732469647ef85fe219323d758a8f961dffe7189eb0a4769370b06f8",
+    "security/trivy/config-data/ksv0125.yaml": "56c53b1457429c40a15e96d3b7ab5b42d5139f72f9efe4587164a478db26d335",
+    "security/trivy/trivy.yaml": "9fd7356f171a36a89f4ccbf5c4b3ec03339294f34ceca1af91d97621631e1504",
+    "tests/chaos/run-scenarios.sh": "0d0bc0ba1b312bb49a50ee03a31c71eafbe95af288b2fbcccd53b3b387dd859a",
+    "tests/gates/freeze.test.ts": "0445a9c3e7300fe5636a13a11dc7b2ae0a18b6f394e71c9f3baa50875156e7e2",
+    "tests/gates/tier-gate.test.ts": "f823ba43dfb0cc0eb6687d6a7e3248dca2fbbf7b5e871fec93757e47f6eb9fdf",
+    "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
+  },
+  "snapshot": {
+    "areas": {
+      "authentication": {
+        "tier": "P0",
+        "evidence": [
+          "junit reports/junit-api.xml",
+          "junit reports/junit-api.xml :: test test_post_documents_rejects_unauthenticated_user",
+          "junit reports/junit-security.xml",
+          "junit reports/junit-security.xml :: test test_authentication",
+          "junit reports/junit-unit.xml",
+          "junit reports/junit-unit.xml :: test apps.api.tests.test_security",
+          "playwright tests/reports/security-playwright-results.json",
+          "playwright tests/reports/security-playwright-results.json :: spec auth.spec.ts"
+        ]
+      },
+      "tenant_isolation": {
+        "tier": "P0",
+        "evidence": [
+          "junit reports/junit-api.xml",
+          "junit reports/junit-api.xml :: test test_get_audit_logs_returns_authorized_records_only",
+          "junit reports/junit-api.xml :: test test_get_document_enforces_ownership",
+          "junit reports/junit-api.xml :: test test_tenant_isolation",
+          "junit reports/junit-unit.xml",
+          "junit reports/junit-unit.xml :: test apps.api.tests.test_cross_tenant_lookup",
+          "playwright tests/reports/security-playwright-results.json",
+          "playwright tests/reports/security-playwright-results.json :: spec authorization-idor.spec.ts"
+        ]
+      },
+      "critical_path_intake": {
+        "tier": "P0",
+        "evidence": [
+          "junit reports/junit-api.xml",
+          "junit reports/junit-api.xml :: test test_post_document_submit_prevents_duplicate_submit",
+          "junit reports/junit-api.xml :: test test_post_documents_accepts_valid_upload",
+          "junit reports/junit-api.xml :: test test_user_can_upload_process_review_and_submit",
+          "junit reports/junit-unit.xml",
+          "junit reports/junit-unit.xml :: test apps.api.tests.test_intake",
+          "junit reports/junit-unit.xml :: test apps.api.tests.test_session_and_outbox",
+          "playwright tests/reports/playwright-results.json",
+          "playwright tests/reports/playwright-results.json :: spec intake-smoke.spec.ts",
+          "playwright tests/reports/security-playwright-results.json",
+          "playwright tests/reports/security-playwright-results.json :: spec upload-validation.spec.ts"
+        ]
+      },
+      "audit_integrity": {
+        "tier": "P0",
+        "evidence": [
+          "junit reports/junit-db.xml",
+          "junit reports/junit-db.xml :: test test_audit_log_exists_for_every_state_transition",
+          "junit reports/junit-ocr.xml",
+          "junit reports/junit-ocr.xml :: test test_ocr_result_is_stored_and_audit_tracks_lifecycle",
+          "playwright tests/reports/security-playwright-results.json",
+          "playwright tests/reports/security-playwright-results.json :: spec log-redaction.spec.ts"
+        ]
+      },
+      "secret_scanning": {
+        "tier": "P0",
+        "evidence": [
+          "required_check release security policy",
+          "required_check static security gates"
+        ]
+      },
+      "critical_vulnerabilities": {
+        "tier": "P0",
+        "evidence": [
+          "required_check container image scan",
+          "required_check release security policy",
+          "required_check static security gates"
+        ]
+      },
+      "sbom": {
+        "tier": "P0",
+        "evidence": ["required_check release security policy"]
+      },
+      "broader_document_coverage": {
+        "tier": "P1",
+        "evidence": [
+          "junit reports/junit-ocr.xml",
+          "junit reports/junit-ocr.xml :: test tests.ocr.test_ocr_validation"
+        ]
+      },
+      "worker_retries": {
+        "tier": "P1",
+        "evidence": [
+          "junit reports/junit-db.xml",
+          "junit reports/junit-db.xml :: test test_upload_stages_one_outbox_message_and_publishes_it",
+          "junit reports/junit-unit.xml",
+          "junit reports/junit-unit.xml :: test apps.worker.tests.test_worker_delivery",
+          "junit reports/junit-unit.xml :: test apps.worker.tests.test_worker_retries"
+        ]
+      },
+      "api_contract": {
+        "tier": "P1",
+        "evidence": [
+          "junit reports/junit-contract.xml",
+          "junit reports/junit-contract.xml :: test document-api consumer contract",
+          "junit reports/junit-contract.xml :: test document-api pact verification",
+          "junit reports/junit-contract.xml :: test document-api provider contract"
+        ]
+      },
+      "cross_browser_smoke": {
+        "tier": "P1",
+        "evidence": [
+          "playwright tests/reports/playwright-results.json",
+          "playwright tests/reports/playwright-results.json :: project chromium",
+          "playwright tests/reports/playwright-results.json :: project firefox",
+          "playwright tests/reports/playwright-results.json :: project webkit",
+          "playwright tests/reports/playwright-results.json :: spec intake-smoke.spec.ts"
+        ]
+      },
+      "performance_regression": {
+        "tier": "P1",
+        "evidence": ["performance reports/performance-summary.json"]
+      },
+      "visual_regression": {
+        "tier": "P2",
+        "evidence": []
+      },
+      "exploratory_edge_cases": {
+        "tier": "P2",
+        "evidence": []
+      },
+      "extended_chaos": {
+        "tier": "P2",
+        "evidence": [
+          "junit reports/junit-chaos.xml",
+          "junit reports/junit-chaos.xml :: test test_cross_tenant_reads_are_404_counted_and_leave_no_trace",
+          "junit reports/junit-chaos.xml :: test test_job_in_flight_survives_a_worker_kill",
+          "junit reports/junit-chaos.xml :: test test_job_waiting_on_retry_backoff_survives_a_worker_restart",
+          "junit reports/junit-chaos.xml :: test test_jobs_queued_while_worker_is_down_are_processed_after_restart",
+          "junit reports/junit-chaos.xml :: test test_ocr_degradation_sends_every_document_to_review",
+          "junit reports/junit-chaos.xml :: test test_ocr_vendor_outage_dead_letters_then_replays",
+          "junit reports/junit-chaos.xml :: test test_release_scorecard_counts_the_finding_as_a_security_failure",
+          "junit reports/junit-chaos.xml :: test test_release_scorecard_is_no_go_without_evidence",
+          "junit reports/junit-chaos.xml :: test test_secret_scanner_flags_a_planted_token",
+          "junit reports/junit-chaos.xml :: test test_tier_gate_blocks_release_without_evidence",
+          "junit reports/junit-chaos.xml :: test test_unauthenticated_reads_are_counted_as_denials",
+          "junit reports/junit-chaos.xml :: test test_upload_during_queue_outage_is_relayed_after_recovery"
+        ]
+      }
+    },
+    "tier_policy": {
+      "P0": {
+        "on_fail": "block",
+        "on_missing": "block",
+        "waivable": false
+      },
+      "P1": {
+        "on_fail": "block",
+        "on_missing": "warn",
+        "waivable": true
+      },
+      "P2": {
+        "on_fail": "warn",
+        "on_missing": "ignore",
+        "waivable": true
+      }
+    },
+    "release_thresholds": {
+      "critical_path_pass_rate_percent": 100,
+      "max_flake_rate_percent": 2,
+      "max_p95_upload_latency_ms": 800,
+      "max_p95_ocr_latency_ms": 5000,
+      "max_error_rate_percent": 1,
+      "max_critical_dependency_vulns": 0,
+      "max_critical_container_vulns": 0,
+      "secrets_allowed": 0
+    },
+    "max_waiver_days": 30,
+    "runtime_paths": [
+      "apps/api/**",
+      "apps/web/**",
+      "apps/worker/**",
+      "infra/docker/**",
+      "packages/contracts/**",
+      "packages/observability/**",
+      "packages/security-policies/**",
+      "packages/shared/**"
+    ],
+    "gate_paths": [
+      ".github/rulesets/**",
+      ".github/workflows/merge-gate.yml",
+      ".github/workflows/quality-checks.yml",
+      ".github/workflows/release-gates.yml",
+      ".github/workflows/security-gates.yml",
+      "package.json",
+      "scripts/gates/**",
+      "scripts/release-readiness.ts",
+      "scripts/security-release-gate.ts",
+      "security/policies/**"
+    ],
+    "waivers": 0,
+    "required_checks": [
+      "container image scan",
+      "lint and typecheck",
+      "merge gate",
+      "platform and iac checks",
+      "release security policy",
+      "static security gates"
+    ],
+    "ruleset_rules": [
+      "deletion",
+      "non_fast_forward",
+      "pull_request",
+      "required_status_checks"
+    ],
+    "workflow_jobs": {
+      ".github/workflows/merge-gate.yml": [
+        "merge gate",
+        "merge gate evidence",
+        "merge gate plan",
+        "merge gate unit tests"
+      ],
+      ".github/workflows/platform-iac.yml": ["platform and iac checks"],
+      ".github/workflows/qip-advisory.yml": [
+        "QIP release intelligence (advisory)"
+      ],
+      ".github/workflows/quality-checks.yml": ["lint and typecheck"],
+      ".github/workflows/release-gates.yml": [
+        "release readiness",
+        "release readiness (advisory)"
+      ],
+      ".github/workflows/security-gates.yml": [
+        "container image scan",
+        "release security policy",
+        "static security gates"
+      ]
+    },
+    "continue_on_error": {
+      ".github/workflows/merge-gate.yml": 4,
+      ".github/workflows/platform-iac.yml": 0,
+      ".github/workflows/qip-advisory.yml": 0,
+      ".github/workflows/quality-checks.yml": 0,
+      ".github/workflows/release-gates.yml": 5,
+      ".github/workflows/security-gates.yml": 2
+    }
+  },
+  "approvals": []
+}

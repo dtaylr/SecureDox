@@ -31,7 +31,8 @@ repos:
     rev: v8.21.2
     hooks:
       - id: gitleaks
-        args: ["protect", "--staged", "--config", "security/gitleaks/gitleaks.toml"]
+        args:
+          ["protect", "--staged", "--config", "security/gitleaks/gitleaks.toml"]
 
   # --- python --------------------------------------------------------------
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -44,12 +45,28 @@ repos:
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v1.14.0
     hooks:
+      # The same check as CI's "Mypy (strict)" step: Python 3.12, the same
+      # pinned libraries (keep in step with apps/*/requirements*.txt), the
+      # same two source trees, the whole program at once. Any Python change
+      # under these paths triggers the full check.
       - id: mypy
         files: ^(apps/(api|worker)|packages/.*/python)/
-        # Quoted: inside a flow sequence a plain scalar may not contain "[",
-        # so the sqlalchemy extra made the whole config unparseable.
+        language_version: python3.12
+        pass_filenames: false
+        args:
+          - --config-file=pyproject.toml
+          - apps/api/app
+          - apps/worker/worker
         additional_dependencies:
-          ["pydantic>=2.9", "sqlalchemy[mypy]>=2.0", "redis>=5.2"]
+          - fastapi~=0.115.6
+          - httpx~=0.28.1
+          - prometheus-client~=0.21.1
+          - pydantic-settings~=2.7.0
+          - pydantic~=2.10.4
+          - pyjwt==2.15.1
+          - redis~=5.2.1
+          - sqlalchemy[asyncio]~=2.0.36
+          - structlog~=24.4.0
 
   # --- javascript / typescript --------------------------------------------
   - repo: https://github.com/pre-commit/mirrors-prettier

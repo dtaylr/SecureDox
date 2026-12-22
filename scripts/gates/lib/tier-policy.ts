@@ -466,18 +466,39 @@ export function applicableAreas(
   return result;
 }
 
-/** True when an applicable area needs test reports that only the running stack produces. */
+/** Reports written without the running stack (by the merge gate's unit job). */
+export const STACKLESS_REPORTS: ReadonlySet<string> = new Set([
+  "reports/junit-unit.xml",
+]);
+
+/**
+ * Every report an applicable area reads, sorted. This is the test selection:
+ * merge-gate.yml runs only the suites that write these reports, so a suite
+ * whose areas the change does not touch does not run.
+ */
+export function neededReports(
+  policy: RiskPolicy,
+  applicable: Map<string, string[]>,
+): string[] {
+  const reports = new Set<string>();
+  for (const area of policy.areas) {
+    if (!applicable.has(area.name)) continue;
+    for (const evidence of area.evidence)
+      if (evidence.kind !== "required_check") reports.add(evidence.report);
+  }
+  return [...reports].sort();
+}
+
+/**
+ * True when an applicable area reads a report only the running stack
+ * produces: a stack suite, the k6 summary or the chaos scenarios.
+ */
 export function needsStack(
   policy: RiskPolicy,
   applicable: Map<string, string[]>,
 ): boolean {
-  return policy.areas.some(
-    (area) =>
-      applicable.has(area.name) &&
-      area.evidence.some(
-        (evidence) =>
-          evidence.kind === "junit" || evidence.kind === "playwright",
-      ),
+  return neededReports(policy, applicable).some(
+    (report) => !STACKLESS_REPORTS.has(report),
   );
 }
 

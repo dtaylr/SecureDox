@@ -133,8 +133,8 @@ class DocumentProcessor:
         except OcrError as exc:
             metrics.ocr_failures_total.labels(provider=self._ocr.name, error=exc.kind).inc()
             if not exc.permanent:
-                # Surfaces to the consumer, which owns the retry budget.
-                metrics.job_retries_total.labels(reason=exc.kind).inc()
+                # Surfaces to the consumer, which owns the retry budget and
+                # counts job_retries_total once per retry it schedules.
                 metrics.document_processing_failures_total.labels(reason=exc.kind).inc()
                 raise
             await self._terminate(session, audit, document, DocumentStatus.FAILED, str(exc))

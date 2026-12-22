@@ -82,7 +82,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()",
         ]
       interval: 10s
       timeout: 3s
@@ -107,6 +107,8 @@ services:
       OCR_VENDOR_API_KEY: ${OCR_VENDOR_API_KEY:-}
       OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-30}
       OCR_CONFIDENCE_THRESHOLD: ${OCR_CONFIDENCE_THRESHOLD:-0.80}
+      # Fault injection only (tests/chaos): makes the mock adapter misread.
+      OCR_DEGRADATION_RATE: ${OCR_DEGRADATION_RATE:-0.0}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       WORKER_MAX_RETRIES: ${WORKER_MAX_RETRIES:-3}
       METRICS_ENABLED: ${METRICS_ENABLED:-true}
@@ -132,7 +134,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import socket; s=socket.create_connection(('127.0.0.1', 9100), 2); s.close()"
+          "import socket; s=socket.create_connection(('127.0.0.1', 9100), 2); s.close()",
         ]
       interval: 10s
       timeout: 3s
@@ -161,7 +163,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 3s

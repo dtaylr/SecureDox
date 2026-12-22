@@ -112,6 +112,33 @@ When an area applies to a PR:
 - A PR that touches no area (for example docs only) passes without starting
   the stack.
 
+### Test selection
+
+The plan job lists the reports the applicable areas read (`reports` in
+`reports/merge-gate-plan.json` and the job output). The evidence job runs a
+suite only when its report is on that list, and logs each skipped suite with
+the report nobody needed:
+
+| Change                    | Suites that run                                  |
+| ------------------------- | ------------------------------------------------ |
+| docs only                 | none (the stack does not start)                  |
+| `tests/performance/k6/**` | the k6 smoke                                     |
+| `tests/chaos/**`          | the chaos scenarios                              |
+| `tests/contract/**`       | the contract replay                              |
+| any runtime path          | every suite a P0 area reads, plus matching P1/P2 |
+
+- Unit tests always run in their own job; the unit report alone never
+  starts the stack.
+- Selection only decides what runs, never what is judged. A selected suite
+  that fails or never writes its report is missing evidence, which blocks
+  for P0.
+- Runtime changes save little: every P0 area applies to them, and P0 areas
+  read most reports. The gain is for test, harness and performance changes.
+- `yarn test:gates` checks that every report the policy names has a suite in
+  `merge-gate.yml` that writes it, and that no suite is selected for a report
+  no area reads.
+- The release lane runs every suite.
+
 Other rules:
 
 - A test selector that matches no test, or only skipped tests, counts as
@@ -133,12 +160,12 @@ invalid or expired waiver is ignored and the gate says why.
 
 ### Where it runs
 
-| Workflow             | Event              | What it does                                                                      |
-| -------------------- | ------------------ | --------------------------------------------------------------------------------- |
+| Workflow             | Event              | What it does                                                                                  |
+| -------------------- | ------------------ | --------------------------------------------------------------------------------------------- |
 | `merge-gate.yml`     | pull request       | plan, unit tests, start the stack if needed, evaluate; job `merge gate` is the required check |
-| `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required |
-| `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard               |
-| `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks     |
+| `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required             |
+| `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard                           |
+| `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks                 |
 
 Run it locally against reports you already have:
 
@@ -148,6 +175,38 @@ yarn gate:tiers plan --base origin/main --head HEAD
 yarn gate:tiers evaluate --base origin/main --head HEAD --no-fail
 yarn gate:tiers evaluate --all --no-fail     # release view, every area
 ```
+
+### Chaos scenarios
+
+`make test-chaos` (`tests/chaos/run-scenarios.sh`) runs the fault-injection
+scenarios in `tests/observability/failure-injection-scenarios.json` against
+the running stack and writes `reports/junit-chaos.xml`, the evidence for the
+P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
+
+| Scenario                     | Fault                                                        |
+| ---------------------------- | ------------------------------------------------------------ |
+| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                       |
+| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections     |
+| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all          |
+| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads |
+| `secret-detected`            | a generated token through gitleaks and the scorecard         |
+| `queue-outage-during-upload` | Redis stopped during an upload                               |
+| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff  |
+
+The scenarios stop, kill and recreate services, so they only run with
+`SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
+They run last in the merge gate's evidence job when a PR touches
+`extended_chaos`, and last in the release lane on `main`.
+
+A scenario that exposes an unfixed bug is recorded under `known_gaps` in the
+catalogue as a strict xfail: it is not evidence, and it fails once the bug is
+fixed, so the marker gets removed and the test is added to the evidence. The
+two worker job-loss scenarios went through that cycle (fixed in 326dc1d).
+
+The scenarios also pin two observability fixes: a cross-tenant read is
+counted as `security_access_denied_total{reason="cross_tenant"}` and alerts
+through `CrossTenantAccessAttempt`, and `securedox_job_retries_total` counts
+each scheduled retry once.
 
 ### Making it required
 
@@ -203,9 +262,12 @@ Settings > Code security.
   approver nothing stops it. Add CODEOWNERS for `.github/`,
   `security/policies/` and `scripts/gates/` with a required review once there
   is a second maintainer.
-- `visual_regression`, `exploratory_edge_cases` and `extended_chaos` (all
-  P2) have no automated evidence yet. They report "missing", which P2
-  ignores.
+- `visual_regression` and `exploratory_edge_cases` (both P2) have no
+  automated evidence yet. They report "missing", which P2 ignores.
+- `extended_chaos` (P2) runs only when a PR touches it, and in the release
+  lane. See "Chaos scenarios" below.
 - `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
   shared CI runners, so its p95 is noisier than a dedicated environment.
-  The release lane runs the longer load profile.
+  The release lane runs the longer load profile (on `main` at 326dc1d:
+  12,418 requests, p95 125.64 ms, 0% errors, against an 800 ms limit). A
+  2-CPU local Docker VM can exceed the limit; judge by the CI artifact.

@@ -4,7 +4,9 @@
 //             running stack is needed to produce their evidence.
 //               --base <sha> --head <sha>   (or --files a,b,c)
 //               --output reports/merge-gate-plan.json
-//             Writes needs_stack=true|false to $GITHUB_OUTPUT when set.
+//             Writes needs_stack=true|false, applicable_areas=a,b,c and
+//             reports=r1,r2 (the reports those areas read, so the workflow
+//             runs only the suites that write them) to $GITHUB_OUTPUT.
 //
 //   evaluate  Read the evidence for every applicable area and decide.
 //               --plan reports/merge-gate-plan.json   areas from a plan
@@ -32,6 +34,7 @@ import {
   loadRiskPolicy,
   loadWaivers,
   needsStack,
+  neededReports,
   renderMarkdown,
   validateWaivers,
 } from "./lib/tier-policy.ts";
@@ -44,6 +47,7 @@ type Plan = {
   changed_files: string[] | null;
   applicable: Record<string, string[]>;
   needs_stack: boolean;
+  reports: string[];
 };
 
 const [command, ...rest] = process.argv.slice(2);
@@ -75,17 +79,21 @@ function runPlan(policy: RiskPolicy): void {
   const plan = buildPlan(policy);
   const output = stringArg("output") ?? "reports/merge-gate-plan.json";
   writeJson(output, plan);
+  const areas = Object.keys(plan.applicable);
   if (process.env.GITHUB_OUTPUT) {
+    // reports is the test selection: merge-gate.yml runs a suite only when
+    // an applicable area reads the report that suite writes.
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `needs_stack=${plan.needs_stack}\n`,
+      `needs_stack=${plan.needs_stack}\napplicable_areas=${areas.join(",")}\n` +
+        `reports=${plan.reports.join(",")}\n`,
     );
   }
-  const areas = Object.keys(plan.applicable);
   console.log(
     `changed files: ${plan.changed_files === null ? "unknown (fail closed)" : plan.changed_files.length}\n` +
       `applicable areas: ${areas.length > 0 ? areas.join(", ") : "none"}\n` +
-      `needs stack: ${plan.needs_stack}`,
+      `needs stack: ${plan.needs_stack}\n` +
+      `reports: ${plan.reports.length > 0 ? plan.reports.join(", ") : "none"}`,
   );
 }
 
@@ -138,6 +146,7 @@ function buildPlan(policy: RiskPolicy): Plan {
       changed_files: null,
       applicable: Object.fromEntries(applicable),
       needs_stack: needsStack(policy, applicable),
+      reports: neededReports(policy, applicable),
     };
   }
   const base = stringArg("base");
@@ -157,6 +166,7 @@ function buildPlan(policy: RiskPolicy): Plan {
     changed_files: changed,
     applicable: Object.fromEntries(applicable),
     needs_stack: needsStack(policy, applicable),
+    reports: neededReports(policy, applicable),
   };
 }
 

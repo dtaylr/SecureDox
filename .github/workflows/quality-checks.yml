@@ -64,3 +64,9 @@ jobs:
       - name: TypeScript
         if: ${{ !cancelled() }}
         run: yarn typecheck
+
+      # Also here because this job runs on pushes to main, so a gate change
+      # pushed without a pull request still turns main red.
+      - name: Gate freeze check
+        if: ${{ !cancelled() }}
+        run: yarn -s gate:freeze check

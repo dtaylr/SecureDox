@@ -1,16 +1,37 @@
 # Release Gates
 
 The release gate converts quality, security, reliability, data integrity, and
-AI-generated-test-review evidence into a single `GO` or `NO-GO` decision.
+AI-generated-test-review evidence into one decision.
 
 Run locally:
 
 ```bash
-yarn gate:release
+yarn gate:release                     # release lane: GO or NO-GO
+yarn gate:release --lane pr --no-fail # pr lane: GO, ADVISORY or NO-GO
 ```
 
-The script writes `reports/release-readiness.json` and exits non-zero on
-`NO-GO`.
+The script writes `reports/release-readiness.json`,
+`reports/release-readiness.md` and `reports/release-readiness.prom`, and exits
+non-zero on `NO-GO` unless `--no-fail` is given. In GitHub Actions it also
+appends the Markdown to the job summary and prints an annotation with the
+decision.
+
+### Lanes
+
+Both lanes apply the same failure rules. They differ only in what missing
+evidence means.
+
+| Lane                | Where                                                       | Missing evidence                                                   | Decisions                 |
+| ------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------- |
+| `release` (default) | `release-gates.yml` on push to `main` and manual dispatch   | a blocker (or a warning, for the warning-only items)               | `GO`, `NO-GO`             |
+| `pr`                | `release-gates.yml` advisory job, and `merge-gate.yml` gate | listed under "Not collected in this lane" with the check that does | `GO`, `ADVISORY`, `NO-GO` |
+
+In the `pr` lane, a real failure (a failing suite, a secret finding, a
+critical vulnerability, a threshold breach) is still `NO-GO`. With no
+failures and some evidence not collected, the decision is `ADVISORY`, never
+`GO`, because the evidence is partial. For example, a pull request has no
+container image scan; the scorecard lists it as checked by the
+`container image scan` job in `security-gates.yml`.
 
 ## Gate Categories
 
@@ -19,10 +40,17 @@ The script writes `reports/release-readiness.json` and exits non-zero on
 Blockers:
 
 - Any critical path API or e2e test fails.
-- Critical path test evidence is missing.
+- Critical path test evidence is missing: the API, e2e or OCR suite has no
+  report, or every test in it skipped. A skipped test proves nothing, so it
+  counts as missing, not passed.
 - Contract tests are missing or failing.
-- Critical path pass rate is below `GATE_MIN_CRITICAL_PATH_PASS_RATE`.
-- Flake rate exceeds `GATE_MAX_FLAKE_RATE`.
+- Critical path pass rate is below `GATE_MIN_CRITICAL_PATH_PASS_RATE`. The
+  rate counts executed tests only; skips are left out.
+- Flake rate exceeds `GATE_MAX_FLAKE_RATE`. The release lane runs the e2e
+  suite with one retry (`PLAYWRIGHT_RETRIES=1`), then `yarn check:flake`
+  counts the tests that failed and passed on the retry. The merge gate runs
+  without retries, so a flaky failure still fails there. A summary from a run
+  without retries counts as missing flake evidence, not as 0%.
 
 ### Security Gates
 
@@ -67,6 +95,7 @@ Blockers:
 The JSON includes:
 
 - `release_decision`
+- `lane`
 - `quality`
 - `security`
 - `reliability`
@@ -74,7 +103,12 @@ The JSON includes:
 - `ai_generated_tests`
 - `blockers`
 - `warnings`
+- `not_collected` (pr lane only: item and the check that collects it)
 - `evidence`
+
+The Markdown report leads with the decision, then blockers, warnings, the
+items not collected (pr lane), and a metrics table with each value, its
+threshold and the evidence file it came from.
 
 The scorecard reads its thresholds from `release_thresholds` in
 `security/policies/risk-model.yml`. A `GATE_*` environment variable still
@@ -163,7 +197,9 @@ invalid or expired waiver is ignored and the gate says why.
 | Workflow             | Event              | What it does                                                                                  |
 | -------------------- | ------------------ | --------------------------------------------------------------------------------------------- |
 | `merge-gate.yml`     | pull request       | plan, unit tests, start the stack if needed, evaluate; job `merge gate` is the required check |
+| `merge-gate.yml`     | pull request       | advisory: pr-lane scorecard over the same evidence, one PR comment updated in place           |
 | `quality-checks.yml` | pull request, push | ruff, ruff format, mypy strict, ESLint, tsc; job `lint and typecheck` is required             |
+| `release-gates.yml`  | pull request       | advisory: stackless suites and the pr-lane scorecard in the job summary                       |
 | `release-gates.yml`  | push to `main`     | `Release tier policy` step evaluates every area after the scorecard                           |
 | `security-gates.yml` | pull request, push | secrets, critical vulnerabilities and SBOM; P0 areas delegate to these checks                 |
 
@@ -271,3 +307,10 @@ Settings > Code security.
   The release lane runs the longer load profile (on `main` at 326dc1d:
   12,418 requests, p95 125.64 ms, 0% errors, against an 800 ms limit). A
   2-CPU local Docker VM can exceed the limit; judge by the CI artifact.
+- The flake rate covers the e2e suite only, which is 3 tests today (one
+  spec in three browsers). One flaky test is 33%, over the 2% limit, so the
+  rate is a coarse tripwire, not a statistic. It gets meaningful as the
+  suite grows.
+- The PR summary comment needs `pull-requests: write`. On a pull request
+  from a fork the token is read-only, so the comment step fails; it is
+  `continue-on-error` and never changes the merge gate result.

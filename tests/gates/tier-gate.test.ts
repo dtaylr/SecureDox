@@ -942,10 +942,13 @@ describe("CLI", () => {
       JSON.parse(readFileSync(join(dir, "gate.json"), "utf8")).decision,
       "BLOCK",
     );
-    assert.match(
-      readFileSync(join(dir, "gate.md"), "utf8"),
-      /## Merge gate: BLOCK/,
-    );
+    const gateMd = readFileSync(join(dir, "gate.md"), "utf8");
+    assert.match(gateMd, /## 🔴 Merge gate: BLOCK/);
+    assert.match(gateMd, /^Legend: 🟢 passed · 🟠 warning/m);
+    assert.match(gateMd, /\| 🔴 \*\*BLOCK\*\* \|/);
+    // An area the change does not touch reads "not needed", never "pass".
+    assert.match(gateMd, /\| not applicable \| ⚪ not needed \|/);
+    assert.doesNotMatch(gateMd, /\| not applicable \| 🟢 pass \|/);
     const advisory = node([
       "evaluate",
       ...common,

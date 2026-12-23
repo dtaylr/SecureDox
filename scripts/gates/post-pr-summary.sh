@@ -58,8 +58,24 @@ trap 'rm -f "$body"' EXIT
   echo
   echo "---"
   echo "The merge gate result above is the required check. The release readiness scorecard is advisory on pull requests; the release lane on main enforces it."
+  # 12-hour clock in REPORT_TIMEZONE (set by merge-gate.yml), plus UTC.
+  # An unknown zone name makes `date` print UTC under a made-up label (GNU
+  # prints "Mars" for Mars/Olympus), so the name is checked against the
+  # zoneinfo database first and an unknown one falls back to UTC, saying so.
+  utc_now="$(date -u '+%b %-d, %Y, %-I:%M %p UTC')"
+  if [[ -n "${REPORT_TIMEZONE:-}" && "${REPORT_TIMEZONE}" != "UTC" ]]; then
+    if [[ "${REPORT_TIMEZONE}" != *..* && -f "/usr/share/zoneinfo/${REPORT_TIMEZONE}" ]]; then
+      updated="$(TZ="${REPORT_TIMEZONE}" date '+%b %-d, %Y, %-I:%M %p %Z') (${utc_now})"
+    else
+      updated="${utc_now} (REPORT_TIMEZONE \"${REPORT_TIMEZONE}\" is not a valid timezone)"
+    fi
+  else
+    updated="${utc_now}"
+  fi
   if [[ -n "${RUN_URL:-}" ]]; then
-    echo "Updated by [this run](${RUN_URL})."
+    echo "Updated ${updated} by [this run](${RUN_URL})."
+  else
+    echo "Updated ${updated}."
   fi
 } >"$body"
 

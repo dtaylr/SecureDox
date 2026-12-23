@@ -61,18 +61,18 @@ def test_ansible_roles_are_idempotent_and_documented() -> None:
     required = [
         "infra/ansible/playbooks/site.yml",
         "infra/ansible/playbooks/check.yml",
-        "infra/ansible/roles/linux-hardening/tasks/main.yml",
-        "infra/ansible/roles/docker-host/tasks/main.yml",
-        "infra/ansible/roles/monitoring-agent/tasks/main.yml",
+        "infra/ansible/roles/linux_hardening/tasks/main.yml",
+        "infra/ansible/roles/docker_host/tasks/main.yml",
+        "infra/ansible/roles/monitoring_agent/tasks/main.yml",
         "infra/ansible/README.md",
     ]
 
     for path in required:
         assert (ROOT / path).exists()
 
-    assert "state: present" in read("infra/ansible/roles/linux-hardening/tasks/main.yml")
+    assert "state: present" in read("infra/ansible/roles/linux_hardening/tasks/main.yml")
     assert "restart_policy: unless-stopped" in read(
-        "infra/ansible/roles/monitoring-agent/tasks/main.yml"
+        "infra/ansible/roles/monitoring_agent/tasks/main.yml"
     )
 
 

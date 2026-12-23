@@ -61,3 +61,6 @@ storage/
 .claude/
 MEMORY.md
 SKILL.md
+
+# ansible-lint installs requirements.yml collections here
+.ansible/

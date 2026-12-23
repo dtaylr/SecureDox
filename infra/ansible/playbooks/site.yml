@@ -4,6 +4,6 @@
   gather_facts: true
 
   roles:
-    - linux-hardening
-    - docker-host
-    - monitoring-agent
+    - linux_hardening
+    - docker_host
+    - monitoring_agent

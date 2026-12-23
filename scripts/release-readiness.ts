@@ -21,7 +21,13 @@ import { loadReleaseThresholds } from "./gates/lib/tier-policy.ts";
 type ReleaseLane = "release" | "pr";
 type ReleaseDecision = "GO" | "NO-GO" | "ADVISORY";
 
-type NotCollected = { item: string; checked_by: string };
+// reason: "elsewhere" = another check collects it (checked_by names it);
+// "not_needed" = no area this change touches reads it (pr lane with a plan).
+type NotCollected = {
+  item: string;
+  checked_by: string;
+  reason: "elsewhere" | "not_needed";
+};
 
 type ReleaseReadiness = {
   release_decision: ReleaseDecision;
@@ -44,11 +50,12 @@ type ReleaseReadiness = {
     failed_tests: number;
     skipped_tests: number;
   };
+  // A count is null when its report file is absent: "not collected", never 0.
   security: {
-    secrets_found: number;
-    sast_blockers: number;
-    critical_dependency_vulns: number;
-    critical_container_vulns: number;
+    secrets_found: number | null;
+    sast_blockers: number | null;
+    critical_dependency_vulns: number | null;
+    critical_container_vulns: number | null;
     sbom_generated: boolean;
     idor_tests: "passed" | "failed" | "missing";
     sensitive_log_leakage: "not_detected" | "detected" | "missing";
@@ -71,7 +78,28 @@ type ReleaseReadiness = {
   blockers: string[];
   warnings: string[];
   not_collected: NotCollected[];
+  metrics: Metric[];
   evidence: Record<string, string>;
+};
+
+// One row of the metrics table, with the status the Markdown marks:
+//   passed         🟢 evidence present and within the requirement
+//   failed         🔴 evidence present and outside the requirement
+//   missing        🔴 (level block) or 🟠 (level warn): required here, absent
+//   not_collected  🟡 not produced in this lane; another check produces it
+//   not_needed     ⚪ no area this change touches reads it (pr lane with a plan)
+//   info           ⚪ informational, no requirement set
+type MetricStatus =
+  "passed" | "failed" | "missing" | "not_collected" | "not_needed" | "info";
+type MetricLevel = "block" | "warn" | "info";
+type Metric = {
+  metric: string;
+  value: string;
+  required: string;
+  source: string;
+  status: MetricStatus;
+  level: MetricLevel;
+  note: string;
 };
 
 type TestSummary = {
@@ -105,6 +133,29 @@ const CHECKED_BY = {
   sbom: "static security gates and release security policy",
   images: "container image scan",
 } as const;
+
+const NOT_NEEDED =
+  "not needed for this change: no area it touches reads it (the release lane on main always runs it)";
+
+// pr lane only: the merge gate plan lists the reports this change needs
+// (merge-gate.yml downloads it to reports/merge-gate-plan.json). With it, a
+// report the change needs but did not get is a blocker, and one it does not
+// need reads "not needed". Without it (the release-gates.yml advisory job),
+// anything absent reads "not collected here".
+const planPath = argValue("--plan") ?? "reports/merge-gate-plan.json";
+const plannedReports: Set<string> | null =
+  lane === "pr" ? readPlanReports(planPath) : null;
+
+type MissingKind = "required" | "not_needed" | "elsewhere";
+
+/** What absent evidence means here. planReport: the plan entry that selects it. */
+function missingKind(planReport: string | null): MissingKind {
+  if (lane === "release") return "required";
+  if (plannedReports && planReport) {
+    return plannedReports.has(planReport) ? "required" : "not_needed";
+  }
+  return "elsewhere";
+}
 
 // Precedence: GATE_* environment override, then release_thresholds in
 // security/policies/risk-model.yml, then the historical built-in default.
@@ -180,10 +231,13 @@ const criticalPassRate =
 const flakeRate = readFlakeRate(evidence.flake);
 const performance = readPerformance(evidence.performance);
 const ocrQuality = readOcrQuality(evidence.ocrQuality);
+// null when the report is absent. Before, an absent report counted as 0, so
+// a run that never scanned read "Secrets found: 0".
 const secretsFound = countSarifResults(evidence.gitleaks);
 const sastBlockers = countSarifResults(evidence.semgrep, ["error"]);
 const dependencyCriticals = countTrivyCriticals(evidence.trivyFs);
 const containerCriticals = countTrivyCriticals(evidence.trivyImages);
+const unitCoverage = readCoverageLineRate("reports/coverage-unit.xml");
 const sbomGenerated =
   existsAndNonEmpty(evidence.sbomCycloneDx) &&
   existsAndNonEmpty(evidence.sbomSpdx);
@@ -214,9 +268,17 @@ const blockers: string[] = [];
 const warnings: string[] = [];
 const notCollected: NotCollected[] = [];
 
+// The plan entry that selects each critical path suite in the merge gate.
+const CRITICAL_REPORTS: Record<string, string> = {
+  api: evidence.junitApi,
+  e2e: evidence.playwrightE2e,
+  ocr: evidence.junitOcr,
+};
+
 // Each check is split in two: a failure (blockOn) blocks in both lanes;
-// missing evidence (requireEvidence) blocks in the release lane and is listed
-// as not collected in the pr lane. The release-lane messages are unchanged.
+// missing evidence (requireEvidence) blocks in the release lane, and in the
+// pr lane blocks only when the plan says this change needs it; otherwise it
+// is listed as not collected. The release-lane messages are unchanged.
 blockOn(
   api.status === "failed" || e2e.status === "failed",
   "Critical path test failed",
@@ -230,10 +292,13 @@ if (criticalPassRate === null || criticalMissingSuites.length > 0) {
         ? criticalMissingSuites
         : ["api", "e2e", "ocr"];
     for (const suite of suites) {
-      notCollected.push({
-        item: `Critical path tests (${suite})`,
-        checked_by: CHECKED_BY.stack,
-      });
+      requireEvidence(
+        true,
+        "Critical path test evidence is missing",
+        `Critical path tests (${suite})`,
+        CHECKED_BY.stack,
+        CRITICAL_REPORTS[suite] ?? null,
+      );
     }
   }
 }
@@ -248,6 +313,7 @@ requireEvidence(
   "Contract tests are not passing",
   "Contract tests",
   CHECKED_BY.stack,
+  evidence.junitContract,
 );
 blockOn(ocr.status === "failed", "OCR validation tests are not passing");
 requireEvidence(
@@ -255,6 +321,7 @@ requireEvidence(
   "OCR validation tests are not passing",
   "OCR validation tests",
   CHECKED_BY.stack,
+  evidence.junitOcr,
 );
 blockOn(idorStatus === "failed", "IDOR/security access test is not passing");
 requireEvidence(
@@ -262,6 +329,7 @@ requireEvidence(
   "IDOR/security access test is not passing",
   "IDOR/security access test",
   CHECKED_BY.stack,
+  evidence.playwrightSecurity,
 );
 blockOn(
   uploadValidationStatus === "failed",
@@ -272,6 +340,7 @@ requireEvidence(
   "Upload validation security test is not passing",
   "Upload validation security test",
   CHECKED_BY.stack,
+  evidence.playwrightSecurity,
 );
 blockOn(logRedactionStatus === "failed", "Sensitive log leakage is detected");
 requireEvidence(
@@ -279,42 +348,67 @@ requireEvidence(
   "Sensitive log redaction evidence is missing",
   "Sensitive log redaction test",
   CHECKED_BY.stack,
+  evidence.playwrightSecurity,
 );
+// The scans and the SBOM have no plan entry: the merge gate delegates them
+// to the security-gates.yml required checks, so in the pr lane they always
+// read "not collected here, checked by ...".
 requireEvidence(
   !existsAndNonEmpty(evidence.gitleaks),
   "Secret scan evidence is missing",
   "Secret scan (gitleaks)",
   CHECKED_BY.secrets,
+  null,
 );
 requireEvidence(
   !existsAndNonEmpty(evidence.semgrep),
   "SAST evidence is missing",
   "SAST (semgrep)",
   CHECKED_BY.sast,
+  null,
 );
 requireEvidence(
   !existsAndNonEmpty(evidence.trivyFs),
   "Dependency/container filesystem scan evidence is missing",
   "Dependency scan (trivy fs)",
   CHECKED_BY.dependencies,
+  null,
 );
 requireEvidence(
   !existsAndNonEmpty(evidence.trivyImages),
   "Container image scan evidence is missing",
   "Container image scan (trivy image)",
   CHECKED_BY.images,
+  null,
 );
+// A report that exists but does not parse is a failure, never a clean scan.
+for (const [path, count, label] of [
+  [evidence.gitleaks, secretsFound, "Secret scan"],
+  [evidence.semgrep, sastBlockers, "SAST"],
+  [evidence.trivyFs, dependencyCriticals, "Dependency scan"],
+  [evidence.trivyImages, containerCriticals, "Container image scan"],
+] as const) {
+  blockOn(
+    existsAndNonEmpty(path) && count === null,
+    `${label} report ${path} is unreadable`,
+  );
+}
 blockOn(
-  secretsFound > thresholds.secretsAllowed,
+  secretsFound !== null && secretsFound > thresholds.secretsAllowed,
   `${secretsFound} secret finding(s) detected`,
 );
-blockOn(sastBlockers > 0, `${sastBlockers} SAST blocker(s) detected`);
 blockOn(
-  dependencyCriticals > thresholds.maxCriticalDependencyVulns,
+  sastBlockers !== null && sastBlockers > 0,
+  `${sastBlockers} SAST blocker(s) detected`,
+);
+blockOn(
+  dependencyCriticals !== null &&
+    dependencyCriticals > thresholds.maxCriticalDependencyVulns,
   `${dependencyCriticals} critical dependency vulnerability finding(s)`,
 );
 blockOn(
-  containerCriticals > thresholds.maxCriticalContainerVulns,
+  containerCriticals !== null &&
+    containerCriticals > thresholds.maxCriticalContainerVulns,
   `${containerCriticals} critical container vulnerability finding(s)`,
 );
 requireEvidence(
@@ -322,6 +416,7 @@ requireEvidence(
   "SBOM is missing",
   "SBOM (CycloneDX and SPDX)",
   CHECKED_BY.sbom,
+  null,
 );
 if (
   performance.p95UploadLatencyMs !== null &&
@@ -368,6 +463,8 @@ requireEvidence(
   "Audit log validation failed or is missing",
   "Audit log sequence",
   CHECKED_BY.stack,
+  // tests/api writes tests/reports/api-smoke.json alongside its JUnit report.
+  evidence.junitApi,
 );
 blockOn(
   unapprovedGeneratedTests > 0,
@@ -379,30 +476,45 @@ warnOnMissing(
   "Python security smoke evidence is missing",
   "Python security tests",
   CHECKED_BY.stack,
+  evidence.junitSecurity,
 );
 warnOnMissing(
   securityTs.status === "missing",
   "Playwright security evidence is missing",
   "Playwright security suite",
   CHECKED_BY.stack,
+  evidence.playwrightSecurity,
 );
 warnOnMissing(
   performance.p95UploadLatencyMs === null,
   "Performance evidence is missing",
   "Performance (k6)",
   CHECKED_BY.stack,
+  evidence.performance,
 );
 warnOnMissing(
   ocrQuality.status === "missing",
   "OCR quality evidence is missing",
   "OCR quality summary",
   CHECKED_BY.stack,
+  // tests/ocr writes the OCR quality summary alongside its JUnit report.
+  evidence.junitOcr,
+);
+// Before, a missing DB smoke report was reported nowhere: no blocker, no
+// warning. A failing one still blocks (above).
+warnOnMissing(
+  db.status === "missing",
+  "DB smoke evidence is missing",
+  "DB smoke tests",
+  CHECKED_BY.stack,
+  evidence.junitDb,
 );
 warnOnMissing(
   flakeRate === null,
   "Flake-rate evidence is missing",
   "Flake rate (e2e retries)",
   "the release lane on main",
+  null,
 );
 
 const decision: ReleaseDecision =
@@ -411,6 +523,262 @@ const decision: ReleaseDecision =
     : lane === "pr" && notCollected.length > 0
       ? "ADVISORY"
       : "GO";
+
+// Critical path rows: present when every suite ran, or when the only absent
+// suites are ones this change does not need (pr lane with a plan).
+const criticalMissingKinds = criticalMissingSuites.map((suite) => ({
+  suite,
+  kind: missingKind(CRITICAL_REPORTS[suite] ?? null),
+}));
+const criticalRequiredMissing = criticalMissingKinds.find(
+  (entry) => entry.kind === "required",
+);
+const criticalPresent =
+  criticalPassRate !== null && criticalRequiredMissing === undefined;
+const criticalPlanReport =
+  CRITICAL_REPORTS[
+    (criticalRequiredMissing ?? criticalMissingKinds[0])?.suite ?? "api"
+  ] ?? null;
+const criticalNote =
+  criticalMissingSuites.length > 0 && criticalPresent
+    ? `not run: ${criticalMissingKinds
+        .map(
+          (entry) =>
+            `${entry.suite} (${entry.kind === "not_needed" ? "not needed" : "not collected here"})`,
+        )
+        .join(", ")}`
+    : "";
+const criticalFailed =
+  api.status === "failed" ||
+  e2e.status === "failed" ||
+  ocr.status === "failed" ||
+  (criticalPassRate !== null &&
+    criticalPassRate < thresholds.minCriticalPathPassRate);
+
+const countValue = (count: number | null): string =>
+  count === null ? "unreadable" : String(count);
+
+const metrics: Metric[] = [
+  metricRow("Critical path pass rate", {
+    present: criticalPresent,
+    failed: criticalFailed,
+    value:
+      criticalPassRate === null
+        ? "missing"
+        : `${formatPercent(criticalPassRate)}${criticalMissingSuites.length > 0 ? " of executed" : ""}`,
+    required: `>= ${formatPercent(thresholds.minCriticalPathPassRate)}`,
+    source: `${evidence.junitApi}, ${evidence.playwrightE2e}, ${evidence.junitOcr}`,
+    level: "block",
+    planReport: criticalPlanReport,
+    checkedBy: CHECKED_BY.stack,
+    note: criticalNote,
+  }),
+  metricRow("Critical path tests", {
+    present: criticalPresent,
+    failed: criticalFailed,
+    value: `${criticalTotals.total} total, ${criticalTotals.failed} failed, ${criticalTotals.skipped} skipped`,
+    required: "all pass",
+    source: "api, e2e, ocr",
+    level: "block",
+    planReport: criticalPlanReport,
+    checkedBy: CHECKED_BY.stack,
+    note: criticalNote,
+  }),
+  metricRow("Contract tests", {
+    present: contract.status !== "missing",
+    failed: contract.status === "failed",
+    value: contract.status,
+    required: "passed",
+    source: evidence.junitContract,
+    level: "block",
+    planReport: evidence.junitContract,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Flake rate", {
+    present: flakeRate !== null,
+    failed: flakeRate !== null && flakeRate > thresholds.maxFlakeRate,
+    value: flakeRate === null ? "missing" : formatPercent(flakeRate),
+    required: `<= ${formatPercent(thresholds.maxFlakeRate)}`,
+    source: evidence.flake,
+    level: "warn",
+    planReport: null,
+    checkedBy: "the release lane on main (e2e with one retry)",
+  }),
+  metricRow("Secrets found", {
+    present: existsAndNonEmpty(evidence.gitleaks),
+    failed: secretsFound === null || secretsFound > thresholds.secretsAllowed,
+    value: countValue(secretsFound),
+    required: String(thresholds.secretsAllowed),
+    source: evidence.gitleaks,
+    level: "block",
+    planReport: null,
+    checkedBy: CHECKED_BY.secrets,
+  }),
+  metricRow("SAST blockers", {
+    present: existsAndNonEmpty(evidence.semgrep),
+    failed: sastBlockers === null || sastBlockers > 0,
+    value: countValue(sastBlockers),
+    required: "0",
+    source: evidence.semgrep,
+    level: "block",
+    planReport: null,
+    checkedBy: CHECKED_BY.sast,
+  }),
+  metricRow("Critical dependency vulns", {
+    present: existsAndNonEmpty(evidence.trivyFs),
+    failed:
+      dependencyCriticals === null ||
+      dependencyCriticals > thresholds.maxCriticalDependencyVulns,
+    value: countValue(dependencyCriticals),
+    required: String(thresholds.maxCriticalDependencyVulns),
+    source: evidence.trivyFs,
+    level: "block",
+    planReport: null,
+    checkedBy: CHECKED_BY.dependencies,
+  }),
+  metricRow("Critical container vulns", {
+    present: existsAndNonEmpty(evidence.trivyImages),
+    failed:
+      containerCriticals === null ||
+      containerCriticals > thresholds.maxCriticalContainerVulns,
+    value: countValue(containerCriticals),
+    required: String(thresholds.maxCriticalContainerVulns),
+    source: evidence.trivyImages,
+    level: "block",
+    planReport: null,
+    checkedBy: CHECKED_BY.images,
+  }),
+  metricRow("SBOM generated", {
+    present: sbomGenerated,
+    failed: false,
+    value: "yes",
+    required: "CycloneDX and SPDX",
+    source: `${evidence.sbomCycloneDx}, ${evidence.sbomSpdx}`,
+    level: "block",
+    planReport: null,
+    checkedBy: CHECKED_BY.sbom,
+  }),
+  metricRow("IDOR tests", {
+    present: idorStatus !== "missing",
+    failed: idorStatus === "failed",
+    value: idorStatus,
+    required: "passed",
+    source: evidence.playwrightSecurity,
+    level: "block",
+    planReport: evidence.playwrightSecurity,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Upload validation tests", {
+    present: uploadValidationStatus !== "missing",
+    failed: uploadValidationStatus === "failed",
+    value: uploadValidationStatus,
+    required: "passed",
+    source: evidence.playwrightSecurity,
+    level: "block",
+    planReport: evidence.playwrightSecurity,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Sensitive log leakage", {
+    present: logRedactionStatus !== "missing",
+    failed: logRedactionStatus === "failed",
+    value: logRedactionStatus === "failed" ? "detected" : "not detected",
+    required: "not detected",
+    source: evidence.playwrightSecurity,
+    level: "block",
+    planReport: evidence.playwrightSecurity,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("p95 upload latency (ms)", {
+    present: performance.p95UploadLatencyMs !== null,
+    failed:
+      performance.p95UploadLatencyMs !== null &&
+      performance.p95UploadLatencyMs > thresholds.maxP95LatencyMs,
+    value: String(performance.p95UploadLatencyMs),
+    required: `<= ${thresholds.maxP95LatencyMs}`,
+    source: evidence.performance,
+    level: "warn",
+    planReport: evidence.performance,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Error rate", {
+    present: performance.errorRatePercent !== null,
+    failed:
+      performance.errorRatePercent !== null &&
+      performance.errorRatePercent > thresholds.maxErrorRate,
+    value:
+      performance.errorRatePercent === null
+        ? "missing"
+        : formatPercent(performance.errorRatePercent),
+    required: `<= ${formatPercent(thresholds.maxErrorRate)}`,
+    source: evidence.performance,
+    level: "warn",
+    planReport: evidence.performance,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("OCR p95 latency (ms)", {
+    present: ocrQuality.p95OcrLatencyMs !== null,
+    failed:
+      ocrQuality.p95OcrLatencyMs !== null &&
+      ocrQuality.p95OcrLatencyMs > thresholds.maxOcrP95LatencyMs,
+    value: String(ocrQuality.p95OcrLatencyMs),
+    required: `<= ${thresholds.maxOcrP95LatencyMs}`,
+    source: evidence.ocrQuality,
+    level: "warn",
+    planReport: evidence.junitOcr,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("OCR quality", {
+    present: ocrQuality.status !== "missing",
+    failed: ocrQuality.status === "failed",
+    value: ocrQuality.status,
+    required: "passed",
+    source: evidence.ocrQuality,
+    level: "warn",
+    planReport: evidence.junitOcr,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("DB smoke", {
+    present: db.status !== "missing",
+    failed: db.status === "failed",
+    value: db.status,
+    required: "passed",
+    source: evidence.junitDb,
+    level: "warn",
+    planReport: evidence.junitDb,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Audit sequence", {
+    present: auditSequenceStatus !== "missing",
+    failed: auditSequenceStatus === "failed",
+    value: auditSequenceStatus,
+    required: "passed",
+    source: evidence.audit,
+    level: "block",
+    planReport: evidence.junitApi,
+    checkedBy: CHECKED_BY.stack,
+  }),
+  metricRow("Unapproved AI-generated tests", {
+    present: true,
+    failed: unapprovedGeneratedTests > 0,
+    value: String(unapprovedGeneratedTests),
+    required: "0",
+    source: "tests/reports/generated-test-review.json",
+    level: "block",
+    planReport: null,
+    checkedBy: "",
+  }),
+  metricRow("Unit line coverage", {
+    present: unitCoverage !== null,
+    failed: false,
+    value: unitCoverage === null ? "" : formatPercent(unitCoverage),
+    required: "no threshold set",
+    source: "reports/coverage-unit.xml",
+    level: "info",
+    planReport: null,
+    checkedBy: "",
+    note: "merge gate unit job only",
+  }),
+];
 
 const readiness: ReleaseReadiness = {
   release_decision: decision,
@@ -471,6 +839,7 @@ const readiness: ReleaseReadiness = {
   blockers,
   warnings,
   not_collected: notCollected,
+  metrics,
   evidence,
 };
 
@@ -654,12 +1023,34 @@ function readOcrQuality(path: string): {
   };
 }
 
-function countSarifResults(path: string, levels?: string[]): number {
+/** Line coverage (percent) from a Cobertura XML report, or null. */
+function readCoverageLineRate(path: string): number | null {
+  if (!existsAndNonEmpty(path)) {
+    return null;
+  }
+  const match = readFileSync(path, "utf8").match(
+    /<coverage\b[^>]*\bline-rate="([0-9.]+)"/,
+  );
+  return match ? Number(match[1]) * 100 : null;
+}
+
+function readPlanReports(path: string): Set<string> | null {
+  const plan = readJson<{ reports?: unknown }>(path);
+  if (!plan || !Array.isArray(plan.reports)) {
+    return null;
+  }
+  return new Set(
+    plan.reports.filter((item): item is string => typeof item === "string"),
+  );
+}
+
+function countSarifResults(path: string, levels?: string[]): number | null {
   const sarif = readJson<{
     runs?: Array<{ results?: Array<{ level?: string }> }>;
   }>(path);
   if (!sarif) {
-    return 0;
+    // Absent or unparsable. An unparsable report is caught by unreadableScan().
+    return null;
   }
   return (
     sarif.runs
@@ -670,12 +1061,13 @@ function countSarifResults(path: string, levels?: string[]): number {
   );
 }
 
-function countTrivyCriticals(path: string): number {
+function countTrivyCriticals(path: string): number | null {
   const report = readJson<{
     Results?: Array<{ Vulnerabilities?: Array<{ Severity?: string }> }>;
   }>(path);
   if (!report) {
-    return 0;
+    // Absent or unparsable. An unparsable report is caught by unreadableScan().
+    return null;
   }
   return (
     report.Results?.flatMap((result) => result.Vulnerabilities ?? []).filter(
@@ -773,39 +1165,193 @@ function blockOn(condition: boolean, message: string): void {
   }
 }
 
-// Missing evidence that blocks a release: a blocker in the release lane,
-// "not collected here" in the pr lane.
+// Missing evidence that blocks a release. Release lane: a blocker (message
+// unchanged). pr lane: a blocker when the plan says this change needs it,
+// otherwise listed as not needed or as collected by another check.
 function requireEvidence(
   missing: boolean,
   blocker: string,
   item: string,
   checkedBy: string,
+  planReport: string | null,
 ): void {
   if (!missing) {
     return;
   }
-  if (lane === "release") {
-    blockers.push(blocker);
+  const kind = missingKind(planReport);
+  if (kind === "required") {
+    blockers.push(
+      lane === "release"
+        ? blocker
+        : `${item}: evidence is missing, and this change needs it`,
+    );
   } else {
-    notCollected.push({ item, checked_by: checkedBy });
+    pushNotCollected(item, checkedBy, kind);
   }
 }
 
-// Missing evidence that only warns: a warning in the release lane,
-// "not collected here" in the pr lane.
+// Missing evidence that only warns: the same split, with a warning in place
+// of a blocker.
 function warnOnMissing(
   missing: boolean,
   warning: string,
   item: string,
   checkedBy: string,
+  planReport: string | null,
 ): void {
   if (!missing) {
     return;
   }
-  if (lane === "release") {
-    warnings.push(warning);
+  const kind = missingKind(planReport);
+  if (kind === "required") {
+    warnings.push(
+      lane === "release"
+        ? warning
+        : `${item}: evidence is missing, and this change needs it`,
+    );
   } else {
-    notCollected.push({ item, checked_by: checkedBy });
+    pushNotCollected(item, checkedBy, kind);
+  }
+}
+
+function pushNotCollected(
+  item: string,
+  checkedBy: string,
+  kind: "not_needed" | "elsewhere",
+): void {
+  notCollected.push({
+    item,
+    checked_by: kind === "not_needed" ? NOT_NEEDED : checkedBy,
+    reason: kind,
+  });
+}
+
+/**
+ * One metrics row. present: its evidence exists. failed: it exists and
+ * misses the requirement. level: what missing evidence means in the release
+ * lane (block or warn); "info" rows have no requirement.
+ */
+function metricRow(
+  metric: string,
+  options: {
+    present: boolean;
+    failed: boolean;
+    value: string;
+    required: string;
+    source: string;
+    level: MetricLevel;
+    planReport: string | null;
+    checkedBy: string;
+    note?: string;
+  },
+): Metric {
+  const base = {
+    metric,
+    required: options.required,
+    source: options.source,
+    level: options.level,
+  };
+  if (!options.present) {
+    if (options.level === "info") {
+      return {
+        ...base,
+        value: "not collected",
+        status: "info",
+        note: options.note ?? "",
+      };
+    }
+    const kind = missingKind(options.planReport);
+    if (kind === "required") {
+      return {
+        ...base,
+        value: "missing",
+        status: "missing",
+        note:
+          options.level === "warn"
+            ? "warning only, does not block"
+            : lane === "release"
+              ? "blocks the release"
+              : "this change needs it",
+      };
+    }
+    if (kind === "not_needed") {
+      return {
+        ...base,
+        value: "not needed",
+        status: "not_needed",
+        note: "no area this change touches reads it",
+      };
+    }
+    return {
+      ...base,
+      value: "not collected",
+      status: "not_collected",
+      note: `checked by ${options.checkedBy}`,
+    };
+  }
+  if (options.level === "info") {
+    return {
+      ...base,
+      value: options.value,
+      status: "info",
+      note: options.note ?? "",
+    };
+  }
+  return {
+    ...base,
+    value: options.value,
+    status: options.failed ? "failed" : "passed",
+    note: options.note ?? "",
+  };
+}
+
+/**
+ * A timestamp for people: 12-hour clock with AM/PM in REPORT_TIMEZONE (an
+ * IANA name such as America/New_York), plus UTC so it is never ambiguous.
+ * The report is rendered once on the runner, so it cannot follow each
+ * viewer's timezone; the workflows set REPORT_TIMEZONE. Unset or invalid
+ * falls back to UTC. The JSON keeps the ISO UTC value for machines.
+ */
+function formatDisplayTime(iso: string): string {
+  const date = new Date(iso);
+  const format = (timeZone: string): string =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+      timeZoneName: "short",
+    }).format(date);
+  const utc = format("UTC");
+  const zone = process.env.REPORT_TIMEZONE?.trim();
+  if (!zone || zone === "UTC") {
+    return utc;
+  }
+  try {
+    return `${format(zone)} (${utc})`;
+  } catch {
+    return `${utc} (REPORT_TIMEZONE "${zone}" is not a valid timezone)`;
+  }
+}
+
+function metricMarker(row: Metric): string {
+  switch (row.status) {
+    case "passed":
+      return "🟢 passed";
+    case "failed":
+      return "🔴 failed";
+    case "missing":
+      return row.level === "warn" ? "🟠 missing" : "🔴 missing";
+    case "not_collected":
+      return "🟡 not collected here";
+    case "not_needed":
+      return "⚪ not needed";
+    case "info":
+      return "⚪ info";
   }
 }
 
@@ -833,83 +1379,20 @@ function renderMarkdown(readiness: ReleaseReadiness): string {
         ? "A release blocker failed or its evidence is missing"
         : "A collected item failed. This is a real failure, not missing evidence",
     ADVISORY:
-      "Partial evidence: nothing collected here failed, and the items not collected are proven by the checks named below",
+      "Partial evidence: nothing collected here failed. Items not collected are either proven by the checks named below or not needed for this change",
   };
-  const q = readiness.quality;
-  const s = readiness.security;
-  const r = readiness.reliability;
-  const d = readiness.data_integrity;
-  const t = readiness.thresholds;
-  const ev = readiness.evidence;
-  const criticalRate =
-    q.critical_path_missing_suites.length > 0 &&
-    q.critical_path_pass_rate !== "missing"
-      ? `${q.critical_path_pass_rate} of executed (not collected: ${q.critical_path_missing_suites.join(", ")})`
-      : q.critical_path_pass_rate;
-  const rows: Array<[string, unknown, string, string]> = [
-    [
-      "Critical path pass rate",
-      criticalRate,
-      `>= ${t.min_critical_path_pass_rate}`,
-      `${ev.junitApi}, ${ev.playwrightE2e}, ${ev.junitOcr}`,
-    ],
-    [
-      "Critical path tests",
-      `${q.critical_path_tests} (${q.total_tests} total, ${q.failed_tests} failed, ${q.skipped_tests} skipped)`,
-      "passed",
-      "api, e2e, ocr",
-    ],
-    ["Contract tests", q.contract_tests, "passed", ev.junitContract],
-    ["Flake rate", q.flake_rate, `<= ${t.max_flake_rate}`, ev.flake],
-    ["Secrets found", s.secrets_found, "0", ev.gitleaks],
-    ["SAST blockers", s.sast_blockers, "0", ev.semgrep],
-    ["Critical dependency vulns", s.critical_dependency_vulns, "0", ev.trivyFs],
-    [
-      "Critical container vulns",
-      s.critical_container_vulns,
-      "0",
-      ev.trivyImages,
-    ],
-    [
-      "SBOM generated",
-      s.sbom_generated,
-      "true",
-      `${ev.sbomCycloneDx}, ${ev.sbomSpdx}`,
-    ],
-    ["IDOR tests", s.idor_tests, "passed", ev.playwrightSecurity],
-    [
-      "Sensitive log leakage",
-      s.sensitive_log_leakage,
-      "not_detected",
-      ev.playwrightSecurity,
-    ],
-    [
-      "p95 upload latency (ms)",
-      r.p95_upload_latency_ms,
-      `<= ${t.max_p95_latency_ms}`,
-      ev.performance,
-    ],
-    ["Error rate", r.error_rate, `<= ${t.max_error_rate}`, ev.performance],
-    [
-      "OCR p95 latency (ms)",
-      r.ocr_p95_latency_ms,
-      `<= ${t.max_ocr_p95_latency_ms}`,
-      ev.ocrQuality,
-    ],
-    ["OCR quality", r.ocr_quality, "passed", ev.ocrQuality],
-    ["DB smoke", d.db_smoke, "passed", ev.junitDb],
-    ["Audit sequence", d.audit_sequence, "passed", ev.audit],
-    [
-      "Unapproved AI-generated tests",
-      readiness.ai_generated_tests.unapproved_tests,
-      "0",
-      "tests/reports/generated-test-review.json",
-    ],
-  ];
+  const decisionIcon: Record<ReleaseDecision, string> = {
+    GO: "🟢",
+    "NO-GO": "🔴",
+    ADVISORY: "🟡",
+  };
   const lines = [
-    `## Release readiness: ${readiness.release_decision}`,
+    `## ${decisionIcon[readiness.release_decision]} Release readiness: ${readiness.release_decision}`,
     "",
     `Lane: ${readiness.lane}. ${decisionNote[readiness.release_decision]}.`,
+    "",
+    "Legend: 🟢 passed · 🔴 failed, or required here and missing · 🟠 missing, warning only · " +
+      "🟡 not collected here, another check produces it · ⚪ not needed for this change, or informational",
     "",
   ];
   const list = (heading: string, items: string[]): void => {
@@ -922,18 +1405,31 @@ function renderMarkdown(readiness: ReleaseReadiness): string {
   list("Blockers", readiness.blockers);
   list("Warnings", readiness.warnings);
   if (readiness.lane === "pr") {
-    lines.push(
-      `### Not collected in this lane (${readiness.not_collected.length})`,
-      "",
+    const elsewhere = readiness.not_collected.filter(
+      (entry) => entry.reason === "elsewhere",
     );
-    if (readiness.not_collected.length === 0) {
+    const notNeeded = readiness.not_collected.filter(
+      (entry) => entry.reason === "not_needed",
+    );
+    lines.push(`### 🟡 Not collected in this lane (${elsewhere.length})`, "");
+    if (elsewhere.length === 0) {
       lines.push("- none", "");
     } else {
       lines.push("| Item | Checked by |", "| --- | --- |");
       lines.push(
-        ...readiness.not_collected.map(
+        ...elsewhere.map(
           (entry) => `| ${cell(entry.item)} | ${cell(entry.checked_by)} |`,
         ),
+        "",
+      );
+    }
+    if (notNeeded.length > 0) {
+      lines.push(
+        `### ⚪ Not needed for this change (${notNeeded.length})`,
+        "",
+        "No area this change touches reads these, so the merge gate did not run them. The release lane on main always does.",
+        "",
+        ...notNeeded.map((entry) => `- ${entry.item}`),
         "",
       );
     }
@@ -941,16 +1437,16 @@ function renderMarkdown(readiness: ReleaseReadiness): string {
   lines.push(
     "### Metrics",
     "",
-    "| Metric | Value | Required | Source |",
-    "| --- | --- | --- | --- |",
+    "| Status | Metric | Value | Required | Source | Note |",
+    "| --- | --- | --- | --- | --- | --- |",
   );
   lines.push(
-    ...rows.map(
-      ([name, value, required, source]) =>
-        `| ${name} | ${cell(value)} | ${cell(required)} | ${cell(source)} |`,
+    ...readiness.metrics.map(
+      (row) =>
+        `| ${metricMarker(row)} | ${cell(row.metric)} | ${cell(row.value)} | ${cell(row.required)} | ${cell(row.source)} | ${cell(row.note)} |`,
     ),
   );
-  lines.push("", `Generated ${readiness.generated_at}.`, "");
+  lines.push("", `Generated ${formatDisplayTime(readiness.generated_at)}.`, "");
   return lines.join("\n");
 }
 

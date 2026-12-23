@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Timezone for report timestamps (12-hour clock, UTC shown alongside).
+  # Change it with the repository variable REPORT_TIMEZONE (an IANA name).
+  REPORT_TIMEZONE: ${{ vars.REPORT_TIMEZONE || 'America/New_York' }}
+
 # The release scorecard needs three classes of evidence: static security scans,
 # suites that only produce results against a running stack, and the JS gate
 # runner. Artifacts do not cross workflow runs, so anything gate:release reads

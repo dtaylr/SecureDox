@@ -33,6 +33,20 @@ failures and some evidence not collected, the decision is `ADVISORY`, never
 container image scan; the scorecard lists it as checked by the
 `container image scan` job in `security-gates.yml`.
 
+In the merge gate, the `pr` lane also reads the merge gate plan
+(`reports/merge-gate-plan.json`, or `--plan <path>`). The plan lists the
+reports the areas touched by the change need. A missing report then means
+one of three things:
+
+| Missing report                                    | Status                  | Effect                                                                 |
+| ------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| the plan lists it                                 | 🔴 missing (🟠 if warn) | a blocker: "\<item\>: evidence is missing, and this change needs it"   |
+| the plan does not list it                         | ⚪ not needed           | listed under "Not needed for this change"; main's release lane runs it |
+| produced by another workflow (scans, SBOM, flake) | 🟡 not collected here   | listed under "Not collected in this lane" with the check that runs it  |
+
+Without a plan (the `release-gates.yml` advisory job), every missing report
+is "not collected here".
+
 ## Gate Categories
 
 ### Quality Gates
@@ -103,12 +117,66 @@ The JSON includes:
 - `ai_generated_tests`
 - `blockers`
 - `warnings`
-- `not_collected` (pr lane only: item and the check that collects it)
+- `not_collected` (pr lane only: item, the check that collects it, and
+  `reason`: `elsewhere` or `not_needed`)
+- `metrics` (one row per metric: value, requirement, source, `status` and
+  `level`)
 - `evidence`
+- `generated_at` (ISO 8601, UTC)
+
+A scan count (secrets, SAST, critical vulnerabilities) is `null` when its
+report is absent, never `0`. A scan report that exists but does not parse
+is a blocker in both lanes, so a broken report never reads as clean.
 
 The Markdown report leads with the decision, then blockers, warnings, the
-items not collected (pr lane), and a metrics table with each value, its
-threshold and the evidence file it came from.
+items not collected and not needed (pr lane), and a metrics table with each
+value, its requirement and the evidence file it came from.
+
+### Reading the report
+
+GitHub Markdown cannot color text, so each status starts with a colored
+marker:
+
+| Marker                | Meaning                                                 |
+| --------------------- | ------------------------------------------------------- |
+| 🟢 passed             | the evidence is here and meets the requirement          |
+| 🔴 failed / missing   | failed, or required for this change and absent (blocks) |
+| 🟠 missing            | absent, warning-level only (does not block)             |
+| 🟡 not collected here | another check produces it; see the Note column          |
+| ⚪ not needed / info  | not needed for this change, or informational            |
+
+The decision heading uses 🟢 `GO`, 🟡 `ADVISORY` and 🔴 `NO-GO`. The merge
+gate table uses the same markers, and an area the change does not touch
+reads "⚪ not needed", not "pass".
+
+"Unit line coverage" is informational: it shows the line rate from
+`reports/coverage-unit.xml` (merge gate unit job) and has no threshold.
+
+### Timestamps
+
+Reports are rendered once on the runner, so they cannot follow each
+reader's timezone. They use `REPORT_TIMEZONE` (an IANA name), with a
+12-hour clock and the UTC time alongside, for example
+`Dec 23, 2026, 10:32:46 AM EST (Dec 23, 2026, 3:32:46 PM UTC)`. Both
+`merge-gate.yml` and `release-gates.yml` set it from the repository
+variable `REPORT_TIMEZONE`, defaulting to `America/New_York`. To change it:
+Settings > Secrets and variables > Actions > Variables. An invalid name
+falls back to UTC and says so. The JSON keeps ISO UTC.
+
+### Where to find the reports
+
+| What                                   | Where in GitHub                                                                                 |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Merge gate table and pr-lane scorecard | the sticky comment on the PR; or Actions > the `merge-gate` run > Summary                       |
+| Release scorecard (release lane)       | Actions > `release-gates` run on `main` > Summary; artifact `release-readiness`                 |
+| Flake rate                             | artifact `release-readiness` from a `main` run (`reports/flake-summary.json`)                   |
+| Unit coverage                          | the "Unit line coverage" row; artifact `merge-gate-unit` (`coverage-unit.xml`)                  |
+| Playwright HTML report, JUnit files    | artifact `merge-gate-evidence`                                                                  |
+| Merge gate JSON and plan               | artifact `merge-gate-report`                                                                    |
+| Secret, SAST, dependency scans, SBOM   | Actions > `security-gates` run; artifacts `security-evidence` and `container-security-evidence` |
+| Check results per PR                   | the PR's Checks tab                                                                             |
+
+Artifacts are listed at the bottom of a run's Summary page.
 
 The scorecard reads its thresholds from `release_thresholds` in
 `security/policies/risk-model.yml`. A `GATE_*` environment variable still
@@ -311,6 +379,10 @@ Settings > Code security.
   spec in three browsers). One flaky test is 33%, over the 2% limit, so the
   rate is a coarse tripwire, not a statistic. It gets meaningful as the
   suite grows.
+- Unit coverage is displayed but has no threshold, and
+  `scripts/check-coverage-regression.ts` is not run by any workflow.
+- Scan results are not uploaded as SARIF, so the repository Security >
+  Code scanning tab stays empty; read the `security-evidence` artifact.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Timezone for report timestamps (12-hour clock, UTC shown alongside).
+  # Change it with the repository variable REPORT_TIMEZONE (an IANA name).
+  REPORT_TIMEZONE: ${{ vars.REPORT_TIMEZONE || 'America/New_York' }}
+
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

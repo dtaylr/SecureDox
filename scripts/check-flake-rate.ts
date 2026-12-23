@@ -1,23 +1,54 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
+// Flake rate of the e2e suite: tests that failed and then passed on a retry
+// (Playwright's "flaky" status), as a share of the tests that executed.
+//
+// This only measures something when the run allowed retries. The release
+// lane sets PLAYWRIGHT_RETRIES=1 for this; with retries off, no test can be
+// flaky and the rate is a meaningless 0%, so the summary records
+// "retries_enabled": false.
+//
+// With no Playwright report there is nothing to measure: the script writes
+// no summary and exits 1, so the release scorecard reports the flake rate as
+// missing instead of reading a made-up 0%.
 const output = "reports/flake-summary.json";
-mkdirSync("reports", { recursive: true });
+const source = "tests/reports/playwright-results.json";
 
-const report = existsSync("tests/reports/playwright-results.json")
-  ? JSON.parse(readFileSync("tests/reports/playwright-results.json", "utf8"))
+const report = existsSync(source)
+  ? JSON.parse(readFileSync(source, "utf8"))
   : null;
+if (!report?.stats) {
+  console.error(`no Playwright report at ${source}; flake rate not measured`);
+  process.exit(1);
+}
 
+const flaky = report.stats.flaky ?? 0;
+const executed =
+  (report.stats.expected ?? 0) + (report.stats.unexpected ?? 0) + flaky;
 const retries = countRetries(report);
-const total = report?.stats
-  ? (report.stats.expected ?? 0) + (report.stats.unexpected ?? 0) + (report.stats.skipped ?? 0)
-  : 0;
-const flakeRate = total === 0 ? 0 : (retries / total) * 100;
+const retriesEnabled = (report.config?.projects ?? []).some(
+  (project: { retries?: number }) => (project.retries ?? 0) > 0,
+);
+const flakeRate = executed === 0 ? 0 : (flaky / executed) * 100;
 
+mkdirSync("reports", { recursive: true });
 writeFileSync(
   output,
-  `${JSON.stringify({ flake_rate: `${flakeRate.toFixed(1)}%`, retries, total }, null, 2)}\n`
+  `${JSON.stringify(
+    {
+      flake_rate: `${flakeRate.toFixed(1)}%`,
+      flaky,
+      executed,
+      retries,
+      retries_enabled: retriesEnabled,
+    },
+    null,
+    2,
+  )}\n`,
 );
-console.log(`flake_rate=${flakeRate.toFixed(1)}%`);
+console.log(
+  `flake_rate=${flakeRate.toFixed(1)}% flaky=${flaky} executed=${executed} retries_enabled=${retriesEnabled}`,
+);
 
 function countRetries(node: unknown): number {
   if (!node || typeof node !== "object") {
@@ -33,5 +64,11 @@ function countRetries(node: unknown): number {
         return (value.retry ?? 0) > 0;
       }).length
     : 0;
-  return ownRetries + Object.values(object).reduce((total, value) => total + countRetries(value), 0);
+  return (
+    ownRetries +
+    Object.values(object).reduce<number>(
+      (total, value) => total + countRetries(value),
+      0,
+    )
+  );
 }

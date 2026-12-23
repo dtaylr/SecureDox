@@ -13,7 +13,9 @@ name: merge-gate
 #             only when extended_chaos applies
 #   gate      evaluate the evidence against the policy; this job's name,
 #             "merge gate", is the required status check in
-#             .github/rulesets/main.json
+#             .github/rulesets/main.json. Then, advisory only: the pr-lane
+#             release scorecard over the same evidence, and one PR comment
+#             (updated in place) with both tables
 #
 # Docs-only and other non-runtime PRs skip the stack, so they stay fast.
 # Security scanning (secrets, critical vulns, SBOM) stays in security-gates.yml;
@@ -231,6 +233,10 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # pull-requests: write is only for the sticky summary comment below.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Fail closed without a plan
         if: needs.plan.result != 'success'
@@ -291,6 +297,31 @@ jobs:
           echo "::error::evidence job finished as '${EVIDENCE_RESULT}'; the gate cannot trust partial evidence."
           exit 1
 
+      # Advisory from here to the comment: the release scorecard over this
+      # PR's evidence, in the pr lane (evidence this PR did not collect is
+      # listed with the check that does collect it). Both steps run even
+      # when a step above failed, and neither changes this job's result.
+      - name: Release readiness scorecard (pr lane, advisory)
+        if: ${{ !cancelled() && needs.plan.result == 'success' }}
+        continue-on-error: true
+        run: yarn -s gate:release --no-fail --lane pr > /dev/null
+
+      # One comment per PR, updated in place on every run. The job results
+      # are passed in so the comment flags a fail-closed job even when the
+      # tier table itself reads PASS.
+      - name: Post summary comment on the PR (advisory)
+        if: ${{ !cancelled() && needs.plan.result == 'success' && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          NEEDS_STACK: ${{ needs.plan.outputs.needs_stack }}
+        run: ./scripts/gates/post-pr-summary.sh
+
       - name: Upload gate report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -300,4 +331,6 @@ jobs:
             reports/merge-gate.json
             reports/merge-gate.md
             reports/merge-gate-plan.json
+            reports/release-readiness.json
+            reports/release-readiness.md
           if-no-files-found: warn

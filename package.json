@@ -46,7 +46,7 @@
     "gate:release": "tsx scripts/release-readiness.ts",
     "gate:security": "tsx scripts/security-release-gate.ts",
     "gate:tiers": "node --experimental-strip-types scripts/gates/tier-gate.ts",
-    "test:gates": "node --experimental-strip-types --test tests/gates/tier-gate.test.ts tests/gates/freeze.test.ts",
+    "test:gates": "node --experimental-strip-types --test tests/gates/tier-gate.test.ts tests/gates/freeze.test.ts tests/gates/release-readiness.test.ts",
     "gate:freeze": "node --experimental-strip-types scripts/gates/freeze.ts",
     "check:flake": "tsx scripts/check-flake-rate.ts",
     "check:coverage": "tsx scripts/check-coverage-regression.ts"

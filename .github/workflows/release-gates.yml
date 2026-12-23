@@ -15,11 +15,14 @@ permissions:
 # has to be produced inside this workflow.
 #
 # Pull requests run the advisory lane: the suites that work without the stack,
-# plus gate:release --no-fail, so a PR gets the scorecard as feedback without
-# being blocked on evidence it structurally cannot produce.
+# plus gate:release --lane pr --no-fail. In that lane evidence it cannot
+# collect is listed as "not collected here" with the required check that does
+# collect it; only a real failure reads NO-GO, otherwise the decision is
+# ADVISORY. The scorecard table goes to the job summary.
 #
 # main and manual dispatch run the strict lane: scans, the docker compose
-# stack, the full suite set, and a blocking gate:release.
+# stack, the full suite set, and a blocking gate:release (release lane, where
+# missing evidence is a blocker).
 
 jobs:
   advisory-readiness:
@@ -78,7 +81,7 @@ jobs:
         run: .venv/bin/qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --config tools/qip/templates/qip.config.json --output-dir reports/qip-shadow
 
       - name: Release readiness scorecard (advisory)
-        run: yarn gate:release --no-fail
+        run: yarn gate:release --no-fail --lane pr
 
       - name: Upload advisory summary
         if: always()
@@ -203,7 +206,12 @@ jobs:
           run_evidence yarn test:contract
           run_evidence yarn test:mcp
           run_evidence yarn test:agents
-          run_evidence yarn test:e2e
+          # One retry here only (the merge gate runs without retries), so a
+          # test that fails and then passes is recorded as flaky. check:flake
+          # turns those into reports/flake-summary.json, which gate:release
+          # holds to max_flake_rate_percent.
+          run_evidence env PLAYWRIGHT_RETRIES=1 yarn test:e2e
+          run_evidence yarn check:flake
           run_evidence yarn test:security
           run_evidence ./scripts/run-performance.sh load
           run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml

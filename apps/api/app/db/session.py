@@ -35,6 +35,14 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        server_settings = {
+            "application_name": settings.service_name,
+            "statement_timeout": str(settings.db_statement_timeout_ms),
+        }
+        if settings.db_idle_in_transaction_timeout_ms > 0:
+            server_settings["idle_in_transaction_session_timeout"] = str(
+                settings.db_idle_in_transaction_timeout_ms
+            )
         _engine = create_async_engine(
             str(settings.database_url),
             pool_size=settings.db_pool_size,
@@ -44,12 +52,7 @@ def get_engine() -> AsyncEngine:
             # hand out a connection the network has already dropped.
             pool_recycle=280,
             echo=False,
-            connect_args={
-                "server_settings": {
-                    "application_name": settings.service_name,
-                    "statement_timeout": str(settings.db_statement_timeout_ms),
-                }
-            },
+            connect_args={"server_settings": server_settings},
         )
     return _engine
 

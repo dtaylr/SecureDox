@@ -1,14 +1,19 @@
 # Intake Queue Outage
 
-Alert: none yet. Detect it with the readiness probe and the queue depth below.
+Alerts: `IntakeBacklogGrowing`, `IntakeLoadShedding`, `DocumentsStuck`
+(observability/prometheus/alerts.yml). Redis itself being down is still
+detected with the readiness probe below.
 
-Covers two failures: Redis (the intake queue) is down, or the worker dies.
+Covers three failures: Redis (the intake queue) is down, the worker dies or
+falls behind, or documents are stranded in a non-terminal status.
 
 ## Signals
 
 - `GET /ready` returns 503 with `"queue": "error"` while Redis is down.
 - Uploads still return 202. The API stages each job in `outbox_messages`, and the rows stay unpublished (`published_at` is null) until Redis returns.
-- `securedox_queue_depth{queue="intake"}` grows while the worker is down. The API sets it each time `/ready` is called.
+- `securedox_queue_depth` grows while the worker is down or slow. The worker sets it every second for each part of the pipeline: `queue="intake"` (waiting), `delayed` (waiting for a retry), `processing` (taken by a consumer), `dead` (dead-letter). The API also sets `intake` each time `/ready` is called, so the value keeps moving while the worker is down.
+- When the intake backlog reaches `INTAKE_MAX_BACKLOG` (default 5000), uploads get 503 with code `SERVICE_BUSY` and `Retry-After` (`INTAKE_RETRY_AFTER_SECONDS`, default 30), and `securedox_intake_shed_total` rises. Nothing is stored for a refused upload; the client retries later.
+- `securedox_documents_stuck{status}` counts documents whose non-terminal status has not changed for `STUCK_DOCUMENT_AFTER_SECONDS` (default 900).
 - `securedox_jobs_processed_total` stops increasing on the worker.
 - Worker logs show `queue_unavailable` (Redis down) or stop entirely (worker down).
 
@@ -24,6 +29,15 @@ Covers two failures: Redis (the intake queue) is down, or the worker dies.
 - Restart the failed service: `docker compose -f infra/docker/docker-compose.yml --env-file .env up -d --wait redis worker`.
 - Do not replay outbox rows by hand. The worker's outbox relay publishes rows older than 30 seconds every 10 seconds.
 - A job that ended on the dead-letter queue can be replayed once the cause is fixed: `redis-cli LMOVE securedox:intake:dead securedox:intake LEFT RIGHT`.
+- Load shedding (`IntakeLoadShedding`) means the workers are behind, not broken. Add worker replicas or concurrency; raise `INTAKE_MAX_BACKLOG` only if the longer wait is acceptable (backlog / drain rate = wait).
+- Stuck documents (`DocumentsStuck`): list them with a dry run, then re-stage the ones that have no job left in Redis:
+
+  ```bash
+  docker compose -f infra/docker/docker-compose.yml --env-file .env exec worker python -m worker.recovery
+  docker compose -f infra/docker/docker-compose.yml --env-file .env exec worker python -m worker.recovery --apply
+  ```
+
+  A document whose job is still in the queue, the delayed set, a processing list or the dead-letter queue is left alone, so recovery never runs a job twice at once. Re-staged jobs go through the outbox; the relay publishes them within about 40 seconds.
 
 ## Jobs the worker had already taken
 

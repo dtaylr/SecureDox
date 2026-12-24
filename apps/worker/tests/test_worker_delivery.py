@@ -189,6 +189,25 @@ async def test_a_live_workers_jobs_are_never_reaped(make_worker: MakeWorker) -> 
     assert await _list(busy, busy._processing) == [raw]
 
 
+async def test_a_reaped_worker_rejoins_on_its_next_heartbeat(make_worker: MakeWorker) -> None:
+    # A partition: the heartbeat lapses, another worker reaps this one and
+    # drops it from the registry, then the network comes back.
+    cut_off = await make_worker()
+    await cut_off._redis.delete(cut_off._settings.heartbeat_key(cut_off.consumer_id))
+    survivor = await make_worker()
+    await survivor.reap_dead_consumers()
+    assert cut_off.consumer_id not in await survivor._redis.smembers("unit:intake:consumers")
+
+    await cut_off.heartbeat()
+
+    # Registered again, so a later crash of this worker is still recovered.
+    assert cut_off.consumer_id in await survivor._redis.smembers("unit:intake:consumers")
+    raw = await _enqueue(cut_off, make_job())
+    assert await cut_off._take() == raw
+    await cut_off._redis.delete(cut_off._settings.heartbeat_key(cut_off.consumer_id))
+    assert await survivor.reap_dead_consumers() == 1
+
+
 async def test_a_retry_survives_a_worker_restart(make_worker: MakeWorker) -> None:
     old = await make_worker()
     job = make_job()

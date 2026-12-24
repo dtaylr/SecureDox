@@ -1,0 +1,117 @@
+"""Faults on the links between services, injected with Toxiproxy.
+
+Containers rarely die cleanly in production. Links get slow, connections get
+reset, one host loses its network while the others carry on. Each scenario
+injects one such fault, checks the degradation stays inside a stated bound
+while it lasts, removes it, and checks that nothing accepted was lost.
+"""
+
+from __future__ import annotations
+
+import time
+
+from tests.helpers.api_client import ApiClient
+from tests.helpers.correlation import correlation_id
+from tests.helpers.document_factory import document_fixture
+from tests.helpers.retry import wait_until
+from tests.scale import topology
+from tests.scale.test_two_consumers import completions_per_document, upload_many, wait_all_finished
+
+#: Latency added to every Postgres response. An upload makes several round
+#: trips, so it should slow down by a small multiple of this, not fail.
+DB_LATENCY_MS = 200
+#: Upload p95 must stay under this with the latency in place.
+DB_LATENCY_P95_BOUND_MS = 5_000
+
+
+def _timed_uploads(
+    lb: ApiClient, count: int, label: str
+) -> tuple[list[str], list[float], list[int]]:
+    ids: list[str] = []
+    latencies: list[float] = []
+    statuses: list[int] = []
+    for index in range(count):
+        fixture = document_fixture(unique_suffix=correlation_id(f"{label}-{index}"))
+        started = time.monotonic()
+        response = lb.upload_document_response(fixture)
+        latencies.append((time.monotonic() - started) * 1000)
+        statuses.append(response.status_code)
+        if response.status_code == 202:
+            ids.append(str(response.json()["id"]))
+    return ids, latencies, statuses
+
+
+def _p95(values: list[float]) -> float:
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))]
+
+
+def test_database_latency_slows_uploads_but_never_fails_them(lb: ApiClient) -> None:
+    _, baseline, _ = _timed_uploads(lb, 10, "scale-db-base")
+    with topology.toxic("postgres", "latency", latency=DB_LATENCY_MS, jitter=20):
+        ids, slowed, statuses = _timed_uploads(lb, 20, "scale-db-slow")
+
+    print(
+        f"upload p95: baseline {_p95(baseline):.0f} ms, "
+        f"with {DB_LATENCY_MS} ms DB latency {_p95(slowed):.0f} ms"
+    )
+    assert set(statuses) == {202}, f"statuses under DB latency: {statuses}"
+    assert _p95(slowed) < DB_LATENCY_P95_BOUND_MS, f"p95 {_p95(slowed):.0f} ms"
+    wait_all_finished(ids)
+
+
+def test_redis_connection_resets_lose_no_upload(lb: ApiClient) -> None:
+    """Uploads keep succeeding (the outbox holds the jobs) and all finish later."""
+    with topology.toxic("redis", "reset_peer", timeout=0):
+        ids, _, statuses = _timed_uploads(lb, 10, "scale-redis-reset")
+        unpublished = int(
+            topology.psql("select count(*) from outbox_messages where published_at is null")
+        )
+
+    assert set(statuses) == {202}, f"statuses while Redis resets connections: {statuses}"
+    assert unpublished >= 1, "jobs that could not be published must wait in the outbox"
+    # The relay publishes rows older than 30 s every 10 s once Redis is back.
+    wait_all_finished(ids, timeout=180)
+    assert completions_per_document(ids) == {1: len(ids)}
+
+
+def test_partitioned_worker_has_its_jobs_reaped_by_the_other(lb: ApiClient) -> None:
+    """One worker loses its network mid-batch: the other takes over its jobs.
+
+    When the partition heals, the cut-off worker comes back with jobs it
+    believes it still owns. Nothing may finish twice.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as background:
+        uploading = background.submit(upload_many, lb, 150, "scale-partition")
+        busy = wait_until(
+            topology.busy_consumer,
+            lambda found: found is not None and found[1] >= 2,
+            timeout_seconds=60,
+            interval_seconds=0.1,
+            description="a worker replica holding at least 2 jobs",
+        )
+        assert busy is not None
+        hostname, _ = busy
+        victim = next(c for c in topology.containers("worker") if c.startswith(hostname))
+        with topology.partitioned(victim):
+            document_ids = uploading.result(timeout=300)
+            # Heartbeat TTL is 15 s; the survivor reaps, then finishes the batch.
+            wait_all_finished(document_ids, timeout=180)
+        # Healed: give the returning worker time to act on what it held.
+        time.sleep(20)
+
+    assert completions_per_document(document_ids) == {
+        1: len(document_ids)
+    }, "a healed partition must not finish a document twice"
+    # The cut-off worker's row locks must not starve the survivor into the
+    # dead-letter queue (Postgres ends its idle transaction, freeing them).
+    dead = topology.redis_cli("LRANGE", "securedox:intake:dead", "0", "-1").splitlines()
+    dead_here = {i for i in document_ids if any(i in entry for entry in dead)}
+    assert not dead_here, f"dead-lettered during the partition: {sorted(dead_here)}"
+    # The cut-off worker was reaped from the registry; it must have rejoined,
+    # or a later crash of it would strand its jobs where no reaper looks.
+    registered = topology.redis_cli("SMEMBERS", f"{topology.QUEUE_NAME}:consumers").split()
+    assert len(registered) == 2, f"registered consumers after the heal: {registered}"
+    assert len(topology.containers("worker")) == 2

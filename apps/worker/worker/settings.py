@@ -50,7 +50,13 @@ class WorkerSettings(BaseSettings):
 
     # --- concurrency and retries ---
     worker_concurrency: int = Field(default=4, ge=1, le=64)
-    worker_max_retries: int = Field(default=3, ge=0, le=10)
+    #: Total attempts per job, the first one included, despite the name (kept
+    #: for config compatibility). After the last failed attempt the job goes to
+    #: the dead-letter queue. 5 attempts wait about 1 + 4 + 15 + 60 s (with
+    #: jitter) between tries, so an OCR vendor outage of a minute or so is
+    #: ridden out. With 3, a job was dead-lettered about 5 s after its first
+    #: failure.
+    worker_max_retries: int = Field(default=5, ge=0, le=10)
     worker_job_timeout_seconds: int = Field(default=120, ge=1)
     #: Blocking pop timeout. Bounded so a shutdown signal is noticed promptly
     #: instead of after a job finally arrives.
@@ -65,6 +71,13 @@ class WorkerSettings(BaseSettings):
     #: jobs it had taken are put back on the queue. Must comfortably exceed
     #: the maintenance interval, or a busy but live worker would be reaped.
     consumer_heartbeat_ttl_seconds: int = Field(default=15, ge=3, le=300)
+    #: A document whose non-terminal status has not changed for this long is
+    #: counted as stuck (securedox_documents_stuck, alert DocumentsStuck).
+    #: Well above the longest legitimate gap: the job timeout plus the
+    #: longest backoff.
+    stuck_document_after_seconds: int = Field(default=900, ge=60)
+    #: How often the maintenance loop runs the stuck-document query.
+    stuck_check_interval_seconds: int = Field(default=60, ge=5, le=3600)
 
     metrics_enabled: bool = True
     metrics_port: int = 9100

@@ -26,9 +26,12 @@ QUEUED_WHILE_DOWN = 3
 #: TEST-NET-1 (RFC 5737): never routed, so the vendor connect hangs until its
 #: 5s connect timeout. That holds a job in flight long enough to kill it.
 BLACKHOLE_VENDOR = {"OCR_PROVIDER": "vendor", "OCR_VENDOR_URL": "http://192.0.2.1"}
-#: Heartbeat TTL (15s) or the longest backoff used here (15s), plus restart
-#: and processing time, with headroom.
-RECOVERY_SECONDS = 75
+#: Upper bound only; the wait ends as soon as the document recovers. Backoff
+#: has +/-50% jitter, so the 15 s wait after attempt 3 can be as short as
+#: 7.5 s. If the restart outlasts it, attempt 4 fails too and waits 30-90 s
+#: before the restarted worker takes it. 90 s plus restart and processing,
+#: with headroom.
+RECOVERY_SECONDS = 150
 
 
 def test_jobs_queued_while_worker_is_down_are_processed_after_restart(acme: ApiClient) -> None:
@@ -87,8 +90,8 @@ def test_job_in_flight_survives_a_worker_kill(acme: ApiClient) -> None:
 
 
 def test_job_waiting_on_retry_backoff_survives_a_worker_restart(acme: ApiClient) -> None:
-    # Five retries so attempt 3 is followed by a 15s backoff, long enough to
-    # restart the worker inside it.
+    # Five attempts so attempt 3 is followed by a ~15 s backoff (7.5-22.5 s
+    # with jitter), usually long enough to restart the worker inside it.
     overrides = {
         "OCR_PROVIDER": "vendor",
         "OCR_VENDOR_URL": "http://127.0.0.1:9",

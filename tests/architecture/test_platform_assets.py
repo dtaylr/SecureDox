@@ -10,7 +10,7 @@ def read(path: str) -> str:
 
 
 def test_nginx_load_balancer_controls() -> None:
-    nginx = read("infra/docker/nginx.conf")
+    nginx = read("infra/docker/nginx/default.conf.template")
 
     for expected in [
         "proxy_set_header X-Request-ID",
@@ -22,8 +22,22 @@ def test_nginx_load_balancer_controls() -> None:
         "Content-Security-Policy",
         "location /health",
         "location /ready",
+        # Rate-limited requests are 429 with Retry-After, not nginx's default 503.
+        "limit_req_status 429",
+        'add_header Retry-After "1" always',
+        'add_header Retry-After "60" always',
     ]:
         assert expected in nginx
+
+
+def test_nginx_runs_unprivileged_and_is_health_checked() -> None:
+    compose = read("infra/docker/docker-compose.yml")
+    nginx = compose.split("\n  nginx:\n", 1)[1].split("\n\n  ", 1)[0]
+
+    assert "nginxinc/nginx-unprivileged" in nginx
+    assert 'cap_drop: ["ALL"]' in nginx
+    assert "cap_add" not in nginx, "the unprivileged image needs no capabilities"
+    assert "healthcheck:" in nginx, "without it, compose --wait accepts a crash-looping nginx"
 
 
 def test_docker_compose_hardening_controls() -> None:

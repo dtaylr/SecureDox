@@ -73,6 +73,22 @@ revision: ## Autogenerate a migration: make revision M="add x"
 seed: ## Load demo tenants, rule sets and sample documents
 	$(COMPOSE) exec api python -m app.db.seed
 
+# Production-like topology: 2 API + 2 worker replicas behind nginx, Toxiproxy
+# in front of Postgres and Redis (infra/docker/docker-compose.scale.yml).
+COMPOSE_SCALE := $(COMPOSE) -f infra/docker/docker-compose.scale.yml
+ROWS ?= 200000
+
+.PHONY: up-scale
+up-scale: ## Start the scale profile (migrates and seeds on the base stack first)
+	$(COMPOSE) up -d --build --wait postgres redis api worker web nginx
+	$(COMPOSE) exec -T api alembic upgrade head
+	$(COMPOSE) exec -T api python -m app.db.seed
+	$(COMPOSE_SCALE) up -d --no-build --wait postgres redis toxiproxy api worker web nginx
+
+.PHONY: seed-volume
+seed-volume: ## Production-like data volume: 50 tenants, ROWS documents (default 200000)
+	$(COMPOSE) exec -T postgres psql -U securedox -d securedox -v rows=$(ROWS) -f - < infra/docker/seed-volume.sql
+
 .PHONY: psql
 psql: ## Open a psql shell
 	$(COMPOSE) exec postgres psql -U securedox -d securedox
@@ -174,6 +190,14 @@ test-perf: ## k6 smoke + load profiles
 .PHONY: test-chaos
 test-chaos: ## Fault-injection scenarios against the local stack
 	./tests/chaos/run-scenarios.sh
+
+.PHONY: test-edge
+test-edge: ## nginx production rate limits (base stack, before up-scale)
+	SECUREDOX_EDGE=1 $(PY) -m pytest tests/scale/test_edge.py -v --junitxml=reports/junit-edge.xml
+
+.PHONY: test-scale
+test-scale: ## Scale suite against the scale profile (make up-scale first)
+	./tests/scale/run-scale.sh
 
 # ---------------------------------------------------------------------------
 # Security

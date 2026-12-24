@@ -170,3 +170,36 @@ async def test_publish_one_skips_messages_already_sent(session: MagicMock) -> No
 
     assert await outbox.publish_one(session, queue, message.id) is False
     assert queue.published == []
+
+
+def _server_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> dict[str, str]:
+    from app.core.config import Settings
+
+    captured: dict[str, object] = {}
+
+    def fake_engine(url: str, **kwargs: object) -> MagicMock:
+        captured.update(kwargs)
+        return MagicMock()
+
+    settings = Settings(_env_file=None, **overrides)  # type: ignore[call-arg]
+    monkeypatch.setattr(session_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(session_module, "create_async_engine", fake_engine)
+    monkeypatch.setattr(session_module, "_engine", None)
+    session_module.get_engine()
+    connect_args = captured["connect_args"]
+    assert isinstance(connect_args, dict)
+    return dict(connect_args["server_settings"])
+
+
+def test_idle_in_transaction_timeout_is_sent_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _server_settings(monkeypatch, db_idle_in_transaction_timeout_ms=15_000)
+    assert server["idle_in_transaction_session_timeout"] == "15000"
+    assert server["statement_timeout"] == "5000"
+
+
+def test_idle_in_transaction_timeout_is_left_to_the_server_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", raising=False)
+    server = _server_settings(monkeypatch)
+    assert "idle_in_transaction_session_timeout" not in server

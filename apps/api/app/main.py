@@ -43,6 +43,7 @@ def _error_response(
     message: str,
     correlation_id: str,
     details: list[ErrorDetail] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorBody(
@@ -55,7 +56,7 @@ def _error_response(
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(mode="json"),
-        headers={"X-SecureDox-Error-Code": code},
+        headers={**(headers or {}), "X-SecureDox-Error-Code": code},
     )
 
 
@@ -84,6 +85,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             message=exc.message,
             correlation_id=correlation_id,
             details=[ErrorDetail(**d) for d in exc.details],
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

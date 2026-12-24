@@ -346,6 +346,7 @@ areas:
       - tests/chaos/**
       - tests/observability/failure-injection-scenarios.json
       - apps/worker/worker/main.py
+      - apps/worker/worker/recovery.py
       - apps/worker/worker/ocr/**
       - apps/api/app/services/outbox.py
       - apps/api/app/services/queue.py
@@ -366,3 +367,6 @@ areas:
           - test_jobs_queued_while_worker_is_down_are_processed_after_restart
           - test_job_in_flight_survives_a_worker_kill
           - test_job_waiting_on_retry_backoff_survives_a_worker_restart
+          - test_backlog_over_its_limit_is_shed_with_retry_after
+          - test_stranded_document_is_counted_then_recovered
+          - test_recovery_leaves_a_document_with_a_live_job_alone

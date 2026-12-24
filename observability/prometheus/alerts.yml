@@ -72,3 +72,33 @@ groups:
         annotations:
           summary: Security release gate failed; inspect secret scan evidence first.
           runbook_url: docs/sre-runbooks/security/secret-detected-in-ci.md
+
+      - alert: IntakeLoadShedding
+        expr: sum(increase(securedox_intake_shed_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service_name: securedox-api
+        annotations:
+          summary: Uploads are being refused with 503 + Retry-After because the intake backlog is over its limit.
+          runbook_url: docs/sre-runbooks/intake-queue-outage.md
+
+      - alert: IntakeBacklogGrowing
+        expr: max(securedox_queue_depth{queue="intake"}) > 1000 and deriv(max(securedox_queue_depth{queue="intake"})[10m:1m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+          service_name: securedox-worker
+        annotations:
+          summary: The intake backlog is over 1000 jobs and still growing; workers are not keeping up.
+          runbook_url: docs/sre-runbooks/intake-queue-outage.md
+
+      - alert: DocumentsStuck
+        expr: sum(securedox_documents_stuck) > 0
+        for: 15m
+        labels:
+          severity: warning
+          service_name: securedox-worker
+        annotations:
+          summary: Documents have been in a non-terminal status with no change for longer than the stuck threshold.
+          runbook_url: docs/sre-runbooks/intake-queue-outage.md

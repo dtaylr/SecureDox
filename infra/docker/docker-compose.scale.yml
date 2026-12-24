@@ -1,0 +1,76 @@
+# Scale profile: a production-like topology for the scale suite (tests/scale).
+#
+#   make up-scale      base stack + this file
+#   make test-scale    run tests/scale against it
+#
+# Layered on docker-compose.yml. What it changes, and why:
+#
+# * 2 API replicas behind nginx, and 2 worker replicas. One container hides
+#   races between consumers, duplicate processing and lost sessions. nginx
+#   resolves `api` to both replicas and balances between them.
+# * Toxiproxy sits between the services and Postgres / Redis, so the suite
+#   can inject latency, resets and timeouts on those links (its API is on
+#   localhost:8474). Nothing is injected until a test asks.
+# * The API replicas skip `alembic upgrade` and the seed at start: two
+#   replicas migrating at once race. Run `make migrate` and `make seed` on the
+#   base stack first (make up-scale does).
+# * nginx's per-IP API limit is raised: k6 runs on one host, so with the
+#   production limit (10 r/s per IP) every load test would measure the limiter.
+#   tests/scale/test_edge.py checks the production limit on the base stack.
+#
+# Host ports 8000 (API) and 9100 (worker metrics) are not published: with two
+# replicas they would clash. Go through nginx on localhost:8080.
+
+x-through-toxiproxy: &through-toxiproxy
+  DATABASE_URL: postgresql+asyncpg://securedox:${POSTGRES_PASSWORD:-securedox_local_pw}@toxiproxy:15432/securedox
+  REDIS_URL: redis://toxiproxy:16379/0
+
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/proxies.json"]
+    volumes:
+      - ./toxiproxy/proxies.json:/config/proxies.json:ro
+    ports:
+      - "8474:8474"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    deploy:
+      replicas: 2
+    ports: !reset []
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *through-toxiproxy
+    depends_on:
+      toxiproxy:
+        condition: service_healthy
+
+  worker:
+    deploy:
+      replicas: 2
+    ports: !reset []
+    environment:
+      <<: *through-toxiproxy
+    depends_on:
+      toxiproxy:
+        condition: service_healthy
+
+  nginx:
+    environment:
+      NGINX_API_RATE: ${SCALE_NGINX_API_RATE:-1000r/s}
+      NGINX_API_BURST: ${SCALE_NGINX_API_BURST:-1000}

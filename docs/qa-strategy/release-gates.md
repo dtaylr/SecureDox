@@ -287,15 +287,17 @@ scenarios in `tests/observability/failure-injection-scenarios.json` against
 the running stack and writes `reports/junit-chaos.xml`, the evidence for the
 P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
 
-| Scenario                     | Fault                                                        |
-| ---------------------------- | ------------------------------------------------------------ |
-| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                       |
-| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections     |
-| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all          |
-| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads |
-| `secret-detected`            | a generated token through gitleaks and the scorecard         |
-| `queue-outage-during-upload` | Redis stopped during an upload                               |
-| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff  |
+| Scenario                     | Fault                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                                  |
+| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections                |
+| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all                     |
+| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads            |
+| `secret-detected`            | a generated token through gitleaks and the scorecard                    |
+| `queue-outage-during-upload` | Redis stopped during an upload                                          |
+| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff             |
+| `intake-load-shedding`       | API with `INTAKE_MAX_BACKLOG=5`, worker stopped, uploads past the limit |
+| `stuck-document-recovery`    | a queued document's job removed from Redis, its row aged                |
 
 The scenarios stop, kill and recreate services, so they only run with
 `SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
@@ -311,6 +313,81 @@ The scenarios also pin two observability fixes: a cross-tenant read is
 counted as `security_access_denied_total{reason="cross_tenant"}` and alerts
 through `CrossTenantAccessAttempt`, and `securedox_job_retries_total` counts
 each scheduled retry once.
+
+Added on 2026-12-23, after Phase 0 measured each gap:
+
+- **Load shedding.** With the worker stopped, 601 of 601 uploads used to be
+  accepted and the Redis list grew without bound. Once the intake backlog
+  reaches `INTAKE_MAX_BACKLOG` (default 5000), uploads now get 503,
+  `SERVICE_BUSY`, `Retry-After: 30`, nothing is stored, and
+  `securedox_intake_shed_total` counts them (alert `IntakeLoadShedding`).
+- **Stuck documents.** The worker sets `securedox_documents_stuck{status}`
+  every minute (alert `DocumentsStuck`); `python -m worker.recovery` lists
+  them and `--apply` re-stages the ones with no live job.
+- **Retries.** Backoff waits carry +/-50% jitter, so jobs that failed
+  together do not retry together. `WORKER_MAX_RETRIES` counts attempts; its
+  default rose from 3 (dead-letter about 5 s after the first failure) to 5
+  (about 80 s), so a minute-long OCR vendor outage is ridden out.
+- **Queue depth.** The worker sets `securedox_queue_depth` every second for
+  `intake`, `delayed`, `processing` and `dead`; before, only `/ready` set it,
+  and only for the main list.
+- **Duplicate uploads racing.** Identical uploads sent together got 9 x 500
+  and left the losers' bytes in storage; they now get one 202 and 409s.
+- **Edge.** nginx crash-looped as configured and its rate limit answered
+  503 with no `Retry-After`. It now runs unprivileged with a healthcheck and
+  answers 429 with `Retry-After` (1 s for the API, 60 s for sign-in).
+- **A worker cut off mid-job.** The scale profile's partition scenario found
+  three faults, each now fixed and pinned by a unit test:
+  - The cut-off worker's open transaction kept row locks. The survivor's
+    updates hit the 5 s `statement_timeout` 15 times, used up 5 attempts and
+    dead-lettered 3 of 150 documents. The worker now sets
+    `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` (default 15000), so Postgres ends a
+    silent session and frees its locks. The worker also does no I/O inside a
+    transaction, so the timeout cannot fire on a healthy worker.
+  - When the network came back, the cut-off worker wrote its stale status
+    over a document the survivor had finished (1 of 150 finished twice).
+    Every status change now locks the row and re-reads the status in the
+    transaction that makes the change; a finished document is left alone
+    and the worker logs `job_superseded`.
+  - The survivor drops a reaped worker from the consumer registry, and the
+    returning worker never rejoined. A later crash of that worker would have
+    stranded its jobs. Each heartbeat now re-adds the worker.
+
+### Scale profile
+
+`make up-scale` runs the stack as a small production topology:
+two API replicas behind nginx, two worker replicas, and Toxiproxy between the
+services and Postgres and Redis (`infra/docker/docker-compose.scale.yml`).
+`make seed-volume` adds 200,000 finished documents across 50 tenants, skewed
+so the largest tenant holds about a quarter (54,246) and the smallest 1,354.
+`make test-scale` (`tests/scale/run-scale.sh`) then runs `tests/scale/`, and
+`make test-edge` runs the nginx checks against the base stack.
+
+The suite runs nightly in `.github/workflows/scale-nightly.yml` (06:17 UTC,
+or by hand). It is not a required check: it takes too long for a PR, and a
+red run should start an investigation, not block a merge.
+
+| File                     | What it checks                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `test_edge.py`           | nginx answers 429 with `Retry-After`, runs unprivileged, and passes health checks   |
+| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                 |
+| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once  |
+| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object              |
+| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned            |
+| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows |
+
+Measured on a 2-CPU, 2 GB local Docker VM on 2026-12-23:
+
+- Upload p95 rose from 288 ms to 3,694 ms with 200 ms added to every
+  Postgres response (bound: 5,000 ms). No upload failed.
+- With Redis connections reset, uploads still got 202 and waited in the
+  outbox until Redis came back.
+- Query times on the seeded table: tenant document list 1.25 ms (largest
+  tenant) and 1.33 ms (smallest), duplicate lookup 1.65 ms, status filter
+  3.20 ms, stuck-document scan 0.31 ms. Before the
+  `ix_documents_tenant_created_id` index, the smallest tenant's first page
+  read 21,628 rows to discard them and took 19 to 20 ms, growing with the
+  table.
 
 ### Making it required
 
@@ -383,6 +460,15 @@ Settings > Code security.
   `scripts/check-coverage-regression.ts` is not run by any workflow.
 - Scan results are not uploaded as SARIF, so the repository Security >
   Code scanning tab stays empty; read the `security-evidence` artifact.
+- No throughput ceiling has been measured. The numbers above come from a
+  2-CPU local VM and the CI smoke profile, so they show behaviour under
+  faults, not capacity. Measuring capacity needs a dedicated environment.
+- nginx answers rate-limited requests itself, so those 429s never reach the
+  API and are not counted in `securedox_rate_limit_triggered_total`. Read
+  them from the nginx access log until an exporter is added.
+- The merge gate does not yet tag changes that need the scale profile
+  (`needs_scale`); that waits on decision 6 in the plan. Until then the
+  scale suite runs nightly only.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

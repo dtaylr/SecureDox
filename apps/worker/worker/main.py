@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import random
 import signal
 import socket
 import time
@@ -77,6 +78,7 @@ from securedox_shared import IntakeJob
 from worker.observability import serve_metrics
 from worker.ocr import OcrError, build_adapter
 from worker.processor import DocumentNotVisibleError, DocumentProcessor
+from worker.recovery import count_stuck
 from worker.rules import RuleRunner
 from worker.settings import WorkerSettings, get_worker_settings
 
@@ -84,6 +86,19 @@ logger = get_logger(__name__)
 
 #: Exponential backoff, capped. Index by attempt number.
 _BACKOFF_SECONDS = (1, 4, 15, 60, 120)
+#: Each wait is drawn uniformly from base x [1 - J, 1 + J]. Without jitter,
+#: jobs that failed together (an OCR vendor outage) retry together, in waves
+#: that hit the vendor at the moment it comes back. The mean wait is unchanged.
+_JITTER = 0.5
+#: Not for security: spreads retry times. SystemRandom keeps the linters quiet
+#: without a suppression and costs nothing at this call rate.
+_RNG = random.SystemRandom()
+
+
+def backoff_delay(attempt: int, rng: random.Random = _RNG) -> float:
+    """Seconds to wait before retrying after failed attempt `attempt` (1-based)."""
+    base = _BACKOFF_SECONDS[min(attempt - 1, len(_BACKOFF_SECONDS) - 1)]
+    return base * rng.uniform(1 - _JITTER, 1 + _JITTER)
 
 
 class Worker:
@@ -107,6 +122,8 @@ class Worker:
         #: processing list of the instance it replaced; it reaps it instead.
         self.consumer_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._processing = settings.processing_queue(self.consumer_id)
+        #: Monotonic time of the next stuck-document query; 0 runs it at once.
+        self._next_stuck_check = 0.0
 
     def request_stop(self) -> None:
         """Signal handler: stop after the current job, do not interrupt it."""
@@ -146,11 +163,21 @@ class Worker:
         await self.heartbeat()
 
     async def heartbeat(self) -> None:
-        await self._redis.set(
-            self._settings.heartbeat_key(self.consumer_id),
-            str(int(time.time())),
-            ex=self._settings.consumer_heartbeat_ttl_seconds,
-        )
+        """Refresh the heartbeat and re-assert membership of the registry.
+
+        Re-adding matters after a partition: the other workers reap a consumer
+        whose heartbeat lapsed and drop it from the registry. When this one
+        reconnects it must rejoin, or a later crash would strand its jobs where
+        no reaper looks.
+        """
+        async with self._redis.pipeline(transaction=False) as pipe:
+            pipe.sadd(self._settings.consumers_key, self.consumer_id)
+            pipe.set(
+                self._settings.heartbeat_key(self.consumer_id),
+                str(int(time.time())),
+                ex=self._settings.consumer_heartbeat_ttl_seconds,
+            )
+            await pipe.execute()
 
     async def deregister(self) -> None:
         """Clean shutdown: requeue anything left in flight, then leave."""
@@ -209,14 +236,62 @@ class Worker:
                 except WatchError:
                     continue
 
+    async def publish_queue_depths(self) -> dict[str, int]:
+        """Set securedox_queue_depth for every part of the pipeline.
+
+        The API only sets the intake depth, and only when /ready is called.
+        The worker runs this every maintenance pass, so the gauge tracks the
+        backlog whether or not anyone is probing the API, and it counts jobs
+        waiting for a retry and jobs in progress, not only the main list.
+        """
+        settings = self._settings
+        consumers = await self._redis.smembers(settings.consumers_key)
+        async with self._redis.pipeline(transaction=False) as pipe:
+            pipe.llen(settings.queue_name)
+            pipe.zcard(settings.delayed_queue)
+            pipe.llen(settings.dead_letter_queue)
+            for consumer_id in consumers:
+                pipe.llen(settings.processing_queue(consumer_id))
+            intake, delayed, dead, *processing = await pipe.execute()
+        depths = {
+            "intake": int(intake),
+            "delayed": int(delayed),
+            "processing": sum(int(n) for n in processing),
+            "dead": int(dead),
+        }
+        for queue, depth in depths.items():
+            metrics.queue_depth.labels(queue=queue).set(depth)
+        return depths
+
+    async def publish_stuck_documents(self, now: float | None = None) -> dict[str, int] | None:
+        """Set securedox_documents_stuck, at most once per stuck_check_interval."""
+        clock = time.monotonic() if now is None else now
+        if clock < self._next_stuck_check:
+            return None
+        self._next_stuck_check = clock + self._settings.stuck_check_interval_seconds
+        async with self._sessionmaker() as session:
+            counts = await count_stuck(
+                session, older_than_seconds=self._settings.stuck_document_after_seconds
+            )
+        for status, count in counts.items():
+            metrics.documents_stuck.labels(status=status).set(count)
+        if any(counts.values()):
+            logger.warning("documents_stuck", **counts)
+        return counts
+
     async def maintain_once(self) -> None:
         """One maintenance pass. Never raises: Redis blips must not stop the worker."""
         try:
             await self.heartbeat()
             await self.promote_due_retries()
             await self.reap_dead_consumers()
+            await self.publish_queue_depths()
         except Exception as exc:
             logger.warning("maintenance_failed", error_type=type(exc).__name__)
+        try:
+            await self.publish_stuck_documents()
+        except Exception as exc:  # a database blip must not stop the worker either
+            logger.warning("stuck_document_check_failed", error_type=type(exc).__name__)
 
     async def _maintain(self) -> None:
         while not self._stopping.is_set():
@@ -403,13 +478,13 @@ class Worker:
             metrics.jobs_processed_total.labels(outcome="dead_lettered").inc()
             return
 
-        delay = _BACKOFF_SECONDS[min(job.attempt - 1, len(_BACKOFF_SECONDS) - 1)]
+        delay = backoff_delay(job.attempt)
         retried = job.model_copy(update={"attempt": job.attempt + 1})
         logger.warning(
             "job_retry_scheduled",
             document_id=str(job.document_id),
             attempt=retried.attempt,
-            delay_seconds=delay,
+            delay_seconds=round(delay, 3),
             reason=reason,
         )
         metrics.job_retries_total.labels(reason=reason).inc()

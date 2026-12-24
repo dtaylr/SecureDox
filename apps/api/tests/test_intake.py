@@ -11,10 +11,12 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import (
     DuplicateDocumentError,
     PayloadTooLargeError,
+    ServiceBusyError,
     UnsupportedMediaTypeError,
 )
 from app.db.session import run_after_commit
@@ -157,3 +159,127 @@ async def test_redis_down_after_commit_leaves_the_job_for_the_relay(session: Mag
     await run_after_commit(session)
 
     assert staged.published_at is None
+
+
+# --- load shedding ----------------------------------------------------------
+
+
+class _DepthQueue(InMemoryQueue):
+    """A queue whose reported depth is fixed by the test."""
+
+    def __init__(self, depth: int) -> None:
+        super().__init__()
+        self._depth = depth
+
+    async def depth(self) -> int:
+        return self._depth
+
+
+def _shedding_service(
+    session: MagicMock, depth: int, *, limit: int = 100
+) -> tuple[IntakeService, InMemoryStorage]:
+    storage = InMemoryStorage()
+    service = IntakeService(
+        session,
+        storage=storage,
+        queue=_DepthQueue(depth),
+        allowed_mime_types=["application/pdf"],
+        max_upload_bytes=1024,
+        max_backlog=limit,
+        retry_after_seconds=17,
+    )
+    return service, storage
+
+
+async def test_backlog_at_its_limit_sheds_with_retry_after_before_storing(
+    session: MagicMock,
+) -> None:
+    service, storage = _shedding_service(session, depth=100)
+
+    with pytest.raises(ServiceBusyError) as raised:
+        await service.accept(_request())
+
+    assert raised.value.http_status == 503
+    assert raised.value.headers["Retry-After"] == "17"
+    assert session.added == [], "a shed upload must not write a row"
+    assert storage._objects == {}, "a shed upload must not store bytes"
+
+
+async def test_backlog_under_its_limit_is_accepted(session: MagicMock) -> None:
+    service, _ = _shedding_service(session, depth=99)
+
+    outcome = await service.accept(_request())
+
+    assert outcome.document.status is DocumentStatus.QUEUED
+
+
+async def test_unreadable_backlog_does_not_shed(session: MagicMock) -> None:
+    # depth() returns -1 when Redis cannot be read; the outbox covers that case.
+    service, _ = _shedding_service(session, depth=-1, limit=1)
+
+    outcome = await service.accept(_request())
+
+    assert outcome.document.status is DocumentStatus.QUEUED
+
+
+async def test_limit_zero_turns_shedding_off(session: MagicMock) -> None:
+    service, _ = _shedding_service(session, depth=1_000_000, limit=0)
+
+    outcome = await service.accept(_request())
+
+    assert outcome.document.status is DocumentStatus.QUEUED
+
+
+# --- racing duplicates ------------------------------------------------------
+
+
+def _unique_violation(constraint: str) -> IntegrityError:
+    return IntegrityError(
+        "INSERT INTO documents ...",
+        {},
+        Exception(f'duplicate key value violates unique constraint "{constraint}"'),
+    )
+
+
+async def test_racing_duplicate_is_a_409_and_leaves_no_bytes_behind(session: MagicMock) -> None:
+    storage = InMemoryStorage()
+    service = IntakeService(
+        session,
+        storage=storage,
+        queue=InMemoryQueue(),
+        allowed_mime_types=["application/pdf"],
+        max_upload_bytes=1024,
+    )
+    # Both requests passed the lookup; the constraint stops this one at flush.
+    session.flush.side_effect = _unique_violation("uq_documents_tenant_checksum")
+
+    with pytest.raises(DuplicateDocumentError):
+        await service.accept(_request())
+
+    session.rollback.assert_awaited()
+    assert storage._objects == {}, "the losing upload's bytes must be deleted"
+
+
+async def test_other_integrity_errors_are_not_reported_as_duplicates(session: MagicMock) -> None:
+    session.flush.side_effect = _unique_violation("fk_documents_tenant")
+
+    with pytest.raises(IntegrityError):
+        await _service(session).accept(_request())
+
+
+def test_service_busy_response_carries_retry_after() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    app = create_app()
+
+    @app.get("/_unit/busy")
+    async def _busy() -> None:
+        raise ServiceBusyError(retry_after_seconds=9)
+
+    response = TestClient(app).get("/_unit/busy")
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "9"
+    assert response.json()["error"]["code"] == "SERVICE_BUSY"

@@ -192,7 +192,7 @@ make test-platform
 
 Key paths:
 
-- Nginx: `infra/docker/nginx.conf`
+- Nginx: `infra/docker/nginx/default.conf.template`
 - Terraform: `infra/terraform`
 - Ansible: `infra/ansible`
 - Minikube: `infra/k8s/minikube`

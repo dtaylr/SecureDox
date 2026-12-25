@@ -9,6 +9,11 @@ limit_req_zone $binary_remote_addr zone=auth_per_ip:10m rate=5r/m;
 # default 503 (which reads as "server down"), and it says when to retry.
 limit_req_status 429;
 
+# Counts of the 429s above (edge_metrics.js; module loaded in nginx.conf).
+js_path /etc/nginx/njs/;
+js_import edge from edge_metrics.js;
+js_shared_dict_zone zone=edge_metrics:1m type=number;
+
 map $http_x_correlation_id $securedox_correlation_id {
   default $http_x_correlation_id;
   "" $request_id;
@@ -43,18 +48,18 @@ server {
   add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
   add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
 
+  # Both answer 429 with a JSON error and count the rejection
+  # (securedox_edge_rate_limited_total{zone}).
   location @api_rate_limited {
     add_header Retry-After "1" always;
     add_header X-Content-Type-Options "nosniff" always;
-    default_type application/json;
-    return 429 '{"error":{"code":"RATE_LIMITED","message":"Too many requests. Retry after 1 second.","correlation_id":"$securedox_correlation_id","details":[]}}';
+    js_content edge.apiRateLimited;
   }
 
   location @auth_rate_limited {
     add_header Retry-After "60" always;
     add_header X-Content-Type-Options "nosniff" always;
-    default_type application/json;
-    return 429 '{"error":{"code":"RATE_LIMITED","message":"Too many sign-in attempts. Retry after 60 seconds.","correlation_id":"$securedox_correlation_id","details":[]}}';
+    js_content edge.authRateLimited;
   }
 
   location /api/ {
@@ -114,5 +119,23 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_connect_timeout 5s;
     proxy_read_timeout 60s;
+  }
+}
+
+# Edge metrics for Prometheus. Not published to the host; internal networks only.
+server {
+  listen 9113;
+  server_name _;
+  access_log off;
+
+  location = /metrics {
+    allow 127.0.0.1;
+    allow 172.16.0.0/12;
+    deny all;
+    js_content edge.metrics;
+  }
+
+  location / {
+    return 404;
   }
 }

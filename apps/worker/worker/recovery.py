@@ -6,10 +6,15 @@ before that queue existed, a bug ended a job without recording an outcome, or
 someone flushed Redis. Then the row sits in EXTRACTING or QUEUED forever and
 nothing retries it.
 
-Two parts:
+Three parts:
 
 * `count_stuck` runs from the worker's maintenance loop and feeds the
   `securedox_documents_stuck` gauge, which the DocumentsStuck alert watches.
+* `python -m worker.recovery --dead-letter` sorts the dead-letter queue:
+  entries whose document has since finished (or no longer exists) are stale
+  and dropped; entries whose document is still in flight are replayed with a
+  fresh retry budget; anything that is not a readable job is left for a human.
+  A dry run unless `--apply` is given.
 * `python -m worker.recovery` is the operator's tool. It is a dry run unless
   `--apply` is given. A document whose job is still anywhere in Redis (queue,
   delayed retries, a processing list, dead-letter) is left alone, so recovery
@@ -35,8 +40,8 @@ from app.core.logging import get_logger
 from app.db.session import dispose_engine, get_sessionmaker
 from app.models import Document
 from app.services import outbox
-from app.services.queue import build_job
-from securedox_shared import DocumentStatus
+from app.services.queue import build_job, connect_redis
+from securedox_shared import DocumentStatus, IntakeJob
 from worker.settings import WorkerSettings, get_worker_settings
 
 logger = get_logger(__name__)
@@ -150,6 +155,76 @@ async def recover(
     )
 
 
+async def document_statuses(
+    session: AsyncSession, document_ids: Iterable[str]
+) -> dict[str, DocumentStatus]:
+    """Current status of each document that still exists, by id."""
+    ids = sorted(set(document_ids))
+    if not ids:
+        return {}
+    rows = await session.execute(select(Document.id, Document.status).where(Document.id.in_(ids)))
+    return {str(document_id): DocumentStatus(status) for document_id, status in rows.all()}
+
+
+@dataclass(frozen=True)
+class DeadLetterReport:
+    entries: int
+    #: The document finished after the job was parked, or no longer exists.
+    stale: list[str]
+    #: The document is still in flight: replayed with attempt 1 when applied.
+    replayable: list[str]
+    #: Not a readable job (a poison message): left in place for a human.
+    unreadable: int
+    applied: bool
+
+
+async def triage_dead_letters(
+    session: AsyncSession, redis: Redis, settings: WorkerSettings, *, apply: bool = False
+) -> DeadLetterReport:
+    """Drop stale dead-letter entries and replay live ones. Writes only with apply=True.
+
+    Each entry is removed by its exact value (LREM), in one transaction with
+    its replay, so an entry parked while this runs is never touched and a
+    replayed job is never both parked and queued.
+    """
+    raws: list[str] = await redis.lrange(settings.dead_letter_queue, 0, -1)  # type: ignore[misc]
+    jobs: list[tuple[str, IntakeJob]] = []
+    unreadable = 0
+    for raw in raws:
+        try:
+            jobs.append((raw, IntakeJob.model_validate_json(raw)))
+        except ValueError:
+            unreadable += 1
+    statuses = await document_statuses(session, (str(job.document_id) for _, job in jobs))
+
+    stale: list[tuple[str, IntakeJob]] = []
+    replayable: list[tuple[str, IntakeJob]] = []
+    for raw, job in jobs:
+        status = statuses.get(str(job.document_id))
+        (stale if status is None or status.is_terminal else replayable).append((raw, job))
+
+    if apply and (stale or replayable):
+        async with redis.pipeline(transaction=True) as pipe:
+            for raw, _ in stale:
+                pipe.lrem(settings.dead_letter_queue, 1, raw)
+            for raw, job in replayable:
+                pipe.lrem(settings.dead_letter_queue, 1, raw)
+                pipe.rpush(
+                    settings.queue_name, job.model_copy(update={"attempt": 1}).model_dump_json()
+                )
+            await pipe.execute()
+        logger.warning(
+            "dead_letters_triaged", dropped=len(stale), replayed=len(replayable), kept=unreadable
+        )
+    return DeadLetterReport(
+        entries=len(raws),
+        stale=[str(job.document_id) for _, job in stale],
+        replayable=[str(job.document_id) for _, job in replayable],
+        unreadable=unreadable,
+        applied=apply,
+    )
+
+
 async def _main(argv: Sequence[str] | None = None) -> int:
     settings = get_worker_settings()
     parser = argparse.ArgumentParser(
@@ -163,10 +238,33 @@ async def _main(argv: Sequence[str] | None = None) -> int:
         help="seconds without a status change (default: %(default)s)",
     )
     parser.add_argument("--limit", type=int, default=500)
-    parser.add_argument("--apply", action="store_true", help="re-stage; without it, report only")
+    parser.add_argument("--apply", action="store_true", help="write; without it, report only")
+    parser.add_argument(
+        "--dead-letter",
+        action="store_true",
+        help="sort the dead-letter queue instead: drop stale entries, replay live ones",
+    )
     args = parser.parse_args(argv)
 
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = connect_redis(str(settings.redis_url), socket_timeout=settings.redis_socket_timeout)
+    if args.dead_letter:
+        try:
+            async with get_sessionmaker()() as session:
+                dead = await triage_dead_letters(session, redis, settings, apply=args.apply)
+        finally:
+            await redis.aclose()
+            await dispose_engine()
+        drop, replay = ("dropped", "replayed") if dead.applied else ("would drop", "would replay")
+        print(  # noqa: T201 - operator CLI output
+            f"dead_letter={dead.entries} {drop}={len(dead.stale)} "
+            f"{replay}={len(dead.replayable)} unreadable_kept={dead.unreadable}"
+        )
+        for document_id in dead.stale:
+            print(f"  {drop} {document_id}")  # noqa: T201
+        for document_id in dead.replayable:
+            print(f"  {replay} {document_id}")  # noqa: T201
+        return 0
+
     try:
         async with get_sessionmaker()() as session:
             report = await recover(

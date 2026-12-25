@@ -24,8 +24,10 @@ import {
   globToRegExp,
   loadRiskPolicy,
   neededReports,
+  needsScale,
   needsStack,
   parseRiskPolicy,
+  SCALE_REPORTS,
   STACKLESS_REPORTS,
   validateWaivers,
 } from "../../scripts/gates/lib/tier-policy.ts";
@@ -841,6 +843,40 @@ describe("real policy", () => {
     ]);
     assert.equal(applicable.size, 0);
     assert.equal(needsStack(real, applicable), false);
+    assert.equal(needsScale(real, applicable), false);
+  });
+
+  test("a worker change selects the scale profile and the edge checks", () => {
+    const applicable = applicableAreas(real, [
+      "apps/worker/worker/processor.py",
+    ]);
+    assert.ok(applicable.has("scale_resilience"));
+    const reports = neededReports(real, applicable);
+    assert.ok(reports.includes("reports/junit-scale.xml"));
+    assert.ok(reports.includes("reports/junit-edge.xml"));
+    assert.equal(needsScale(real, applicable), true);
+  });
+
+  test("an nginx config change selects the scale area", () => {
+    const applicable = applicableAreas(real, [
+      "infra/docker/nginx/default.conf.template",
+    ]);
+    assert.ok(applicable.has("scale_resilience"));
+    assert.equal(needsScale(real, applicable), true);
+  });
+
+  test("a web-only change does not pay for the scale profile", () => {
+    const applicable = applicableAreas(real, ["apps/web/src/main.tsx"]);
+    assert.equal(applicable.has("scale_resilience"), false);
+    assert.equal(needsScale(real, applicable), false);
+  });
+
+  test("scale_resilience is P2: a failing scale run warns, never blocks", () => {
+    assert.equal(
+      real.areas.find((area) => area.name === "scale_resilience")?.tier,
+      "P2",
+    );
+    assert.deepEqual([...SCALE_REPORTS], ["reports/junit-scale.xml"]);
   });
 });
 
@@ -889,7 +925,8 @@ describe("CLI", () => {
     const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
     assert.equal(
       readFileSync(output, "utf8"),
-      `needs_stack=true\napplicable_areas=${Object.keys(plan.applicable).join(",")}\n` +
+      `needs_stack=true\nneeds_scale=false\n` +
+        `applicable_areas=${Object.keys(plan.applicable).join(",")}\n` +
         `reports=${plan.reports.join(",")}\n`,
     );
     assert.ok(Object.keys(plan.applicable).includes("auth"));
@@ -915,7 +952,7 @@ describe("CLI", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      "needs_stack=false\napplicable_areas=\nreports=\n",
+      "needs_stack=false\nneeds_scale=false\napplicable_areas=\nreports=\n",
     );
   });
 

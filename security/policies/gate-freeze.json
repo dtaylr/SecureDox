@@ -2,24 +2,24 @@
   "version": 1,
   "files": {
     ".github/rulesets/main.json": "c5ce358907956f6f5dff7e9e13fcc32fdf1d380749532e30d19161488d3f7d56",
-    ".github/workflows/merge-gate.yml": "859bcb83264846a36a1c84065ff62bf0c683ac3d44154b8ad99fa6d355c6fb0d",
+    ".github/workflows/merge-gate.yml": "8fbca58b7010379d64620d011a441b3a0cf55c85a3ddb72f0614e8fd209bb3ec",
     ".github/workflows/platform-iac.yml": "b1c099f6ebb8b0dc486ef43dcc88106745f7f90f3c06fc7d35ac67c3ee5e8109",
     ".github/workflows/qip-advisory.yml": "b91be3bb258b708f2e9ec89355249f80c9080933006287c45f84beff209f13ca",
     ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
     ".github/workflows/release-gates.yml": "1216efdde6f7f782900042d21035a45a3e683520d6d2fa088d2c489ef9f491c8",
-    ".github/workflows/scale-nightly.yml": "860cc3574422791b324c5b396f76e936f104ced49313bdfef33a8571ac0949c9",
+    ".github/workflows/scale-nightly.yml": "c1aadb5a6b417364ea508534dac6df0dd0e3d780f13036111152acf1a5b57f79",
     ".github/workflows/security-gates.yml": "74ad1ab9390ae0bba08badbc2e1accd10a6669273baec552e87ca7d05b546b51",
-    ".pre-commit-config.yaml": "ed3ea23b972f23c3751dbb828b4c697d70cc1986fa19f21b2d90f96021abb35b",
-    "Makefile": "998610cab60fc4b793cdc0f46e36eb444adcfd73f16b008b1490921f9a8f2eca",
+    ".pre-commit-config.yaml": "cd0caaede9c74202652210811527cf31d614b3fce86f77ff9061470c91037a3f",
+    "Makefile": "0342f55d8715236cfdab4eb6ceccf648721460294ee582f3d7eb56c51e821666",
     "package.json#scripts": "c59447b94708781d7674cac3aa8be10c91b232540dc54676278df01730c8da9b",
     "scripts/check-coverage-regression.ts": "6b2b5b17556ff3b003ff7842c4bb5331412fed64dce8239a99c0fd8df4f1b62c",
     "scripts/check-flake-rate.ts": "c3adc5e0d7545b34092bf228188f4a72a2f1116f6dfbee5ed1ba9dfa78c5ce27",
     "scripts/gates/apply-main-ruleset.sh": "8322a534192736c995455c3b975a8b2e91708ac075e45ad398e3baaaa41ae13b",
     "scripts/gates/freeze.ts": "ae91eb9db4dbaca681bc73f44bc1e082e68fa66b2486a22f869a5a914b8bd364",
     "scripts/gates/lib/freeze.ts": "dd56ecf899063c8cc076004afe66e859f494b59862b9893975287e2bc6bf0bc1",
-    "scripts/gates/lib/tier-policy.ts": "cc828c29178452acff00096cd23015005ff287c3edfb91138a25180966b27344",
+    "scripts/gates/lib/tier-policy.ts": "36e689857f4b76e89e2e003366f44b8988555f49777c90acb7d7776d11180cf8",
     "scripts/gates/post-pr-summary.sh": "43aa1ba8be3ef53dc501851663410cea708bae9f027447c3be756686e1b115ed",
-    "scripts/gates/tier-gate.ts": "bc8ac5c9056868cba4e13397924cc8c2978360bcd27a70adfdf0b3d6e09c0f49",
+    "scripts/gates/tier-gate.ts": "04abfdc2eed988f2789a143abcd2ff834e097755fc48c33a97b57af28f05b3df",
     "scripts/generate-sbom.sh": "ac53b8f7636d651ac065801daef9c0b8b2b886124774d60d2a7c367c98564e5a",
     "scripts/hooks/check-commit-message.sh": "d49c4c0554e95a465c72b5e0684bd7d577dbb994ae6e82baf84fbce91fa5af7c",
     "scripts/hooks/check-generated-test-approval.sh": "3ce07cb52919ebbdd21ffcb7cd0549a79e0cd06693c86ce304bca08dcb2490e8",
@@ -35,7 +35,7 @@
     "security/policies/dependency-policy.yml": "ece6bd5d7907141dcb54c6b90b586d6a0f4c44fe0f892f8a218b5a351d4964a9",
     "security/policies/mcp-test-architect-policy.yml": "6e97a7b0e6bcd894a31bba1755944950ac04a2c56820068d0b16e07149979101",
     "security/policies/release-security-policy.yml": "226a63caf8e1f2403f223ae6f6f8866f45d5c1687b487a2e78476779e481b274",
-    "security/policies/risk-model.yml": "7091dd1eb3c2d83edd459605f4017e5c23e03b46d4b08959d9ef6ecc8d0f7686",
+    "security/policies/risk-model.yml": "e9211543d06f6a904ed2aca310417973875abed6f9417163216792337efe9cba",
     "security/policies/waivers.yml": "195d40a56f21425cf306e1a1e7272b90f6729d898acff9e23550e723d6835e91",
     "security/semgrep/rules.yml": "3291ee7a2732469647ef85fe219323d758a8f961dffe7189eb0a4769370b06f8",
     "security/trivy/config-data/ksv0125.yaml": "56c53b1457429c40a15e96d3b7ab5b42d5139f72f9efe4587164a478db26d335",
@@ -43,7 +43,7 @@
     "tests/chaos/run-scenarios.sh": "619dea6711ab0e8af46f0984ab1e4fc91644b12f3cb6a77e0c6201b2e20af26f",
     "tests/gates/freeze.test.ts": "0445a9c3e7300fe5636a13a11dc7b2ae0a18b6f394e71c9f3baa50875156e7e2",
     "tests/gates/release-readiness.test.ts": "d1319adef61c7176d23e8a1849c37717e4c029b5c1efbb4897a629597dd0d153",
-    "tests/gates/tier-gate.test.ts": "cf6360f965c581e60e0d0ef6f668081de6150d43ea26691e411104862e660cd5",
+    "tests/gates/tier-gate.test.ts": "8bc095ab5eb88f0e5500f8381a44e01c6b21dc4b0a23d42b5cb6e7a68b26e502",
     "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
   },
   "snapshot": {
@@ -134,6 +134,7 @@
           "junit reports/junit-db.xml :: test test_upload_stages_one_outbox_message_and_publishes_it",
           "junit reports/junit-unit.xml",
           "junit reports/junit-unit.xml :: test apps.worker.tests.test_worker_delivery",
+          "junit reports/junit-unit.xml :: test apps.worker.tests.test_worker_recovery",
           "junit reports/junit-unit.xml :: test apps.worker.tests.test_worker_retries"
         ]
       },
@@ -187,6 +188,29 @@
           "junit reports/junit-chaos.xml :: test test_tier_gate_blocks_release_without_evidence",
           "junit reports/junit-chaos.xml :: test test_unauthenticated_reads_are_counted_as_denials",
           "junit reports/junit-chaos.xml :: test test_upload_during_queue_outage_is_relayed_after_recovery"
+        ]
+      },
+      "scale_resilience": {
+        "tier": "P2",
+        "evidence": [
+          "junit reports/junit-edge.xml",
+          "junit reports/junit-edge.xml :: test test_api_rate_limit_is_429_with_retry_after_after_the_burst",
+          "junit reports/junit-edge.xml :: test test_edge_metrics_are_served_for_both_zones_and_only_internally",
+          "junit reports/junit-edge.xml :: test test_nginx_is_up_and_proxies_health",
+          "junit reports/junit-edge.xml :: test test_sign_in_rate_limit_is_429_with_a_longer_retry_after",
+          "junit reports/junit-scale.xml",
+          "junit reports/junit-scale.xml :: test test_database_latency_slows_uploads_but_never_fails_them",
+          "junit reports/junit-scale.xml :: test test_documents_list_filtered_by_status_uses_the_status_index",
+          "junit reports/junit-scale.xml :: test test_documents_list_reads_only_the_page",
+          "junit reports/junit-scale.xml :: test test_duplicate_lookup_uses_the_unique_index",
+          "junit reports/junit-scale.xml :: test test_identical_uploads_racing_across_replicas_have_one_effect",
+          "junit reports/junit-scale.xml :: test test_killing_one_worker_mid_job_loses_nothing_and_finishes_nothing_twice",
+          "junit reports/junit-scale.xml :: test test_load_balancer_spreads_requests_across_both_api_replicas",
+          "junit reports/junit-scale.xml :: test test_losing_an_api_replica_does_not_fail_reads",
+          "junit reports/junit-scale.xml :: test test_partitioned_worker_has_its_jobs_reaped_by_the_other",
+          "junit reports/junit-scale.xml :: test test_redis_connection_resets_lose_no_upload",
+          "junit reports/junit-scale.xml :: test test_scale_profile_runs_two_replicas_of_api_and_worker",
+          "junit reports/junit-scale.xml :: test test_stuck_document_check_reads_only_in_flight_rows"
         ]
       }
     },
@@ -279,7 +303,7 @@
       ]
     },
     "continue_on_error": {
-      ".github/workflows/merge-gate.yml": 6,
+      ".github/workflows/merge-gate.yml": 7,
       ".github/workflows/platform-iac.yml": 0,
       ".github/workflows/qip-advisory.yml": 0,
       ".github/workflows/quality-checks.yml": 0,
@@ -294,6 +318,13 @@
       "reason": "Approved by repo owner 2026-12-23: two advisory continue-on-error steps in merge-gate.yml gate job (pr-lane release scorecard, sticky PR summary comment); both run after every fail-closed step and cannot change the merge gate result",
       "weakenings": [
         "workflow .github/workflows/merge-gate.yml has 2 more continue-on-error step(s)"
+      ]
+    },
+    {
+      "date": "2026-12-25",
+      "reason": "Approved by repo owner: scale_resilience is P2 (advisory, like extended_chaos); the gate job still reads junit-scale.xml. Promote to P1 after a green nightly record.",
+      "weakenings": [
+        "workflow .github/workflows/merge-gate.yml has 1 more continue-on-error step(s)"
       ]
     }
   ]

@@ -48,6 +48,14 @@ def get_engine() -> AsyncEngine:
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
             pool_pre_ping=True,
+            # Hand out the most recently used connection. With FIFO, light
+            # traffic rotates through every pooled connection, so a burst's
+            # connections all reach pool_recycle together and get replaced one
+            # after another, each with a cold statement cache (about 35 round
+            # trips; ~7 s per request with 200 ms to the database, measured by
+            # tests/scale). LIFO keeps a few warm connections in use and lets
+            # the spares sit idle.
+            pool_use_lifo=True,
             # Recycle below the typical 5-minute proxy idle timeout so we never
             # hand out a connection the network has already dropped.
             pool_recycle=280,

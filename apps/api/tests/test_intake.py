@@ -283,3 +283,48 @@ def test_service_busy_response_carries_retry_after() -> None:
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "9"
     assert response.json()["error"]["code"] == "SERVICE_BUSY"
+
+
+@pytest.mark.parametrize("failure", ["statement_timeout", "pool_exhausted"])
+def test_a_database_outage_is_503_with_retry_after_not_500(failure: str) -> None:
+    from fastapi.testclient import TestClient
+    from sqlalchemy.exc import OperationalError, TimeoutError
+
+    from app.main import create_app
+
+    app = create_app()
+
+    @app.get("/_unit/db")
+    async def _db() -> None:
+        if failure == "statement_timeout":
+            raise OperationalError(
+                "SELECT ... WHERE checksum = 'secret-value'",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            )
+        raise TimeoutError("QueuePool limit of size 10 overflow 5 reached")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/_unit/db")
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    body = response.json()["error"]
+    assert body["code"] == "DATABASE_UNAVAILABLE"
+    assert "secret-value" not in response.text, "SQL text must not reach the client"
+
+
+def test_other_unexpected_errors_are_still_500() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    app = create_app()
+
+    @app.get("/_unit/bug")
+    async def _bug() -> None:
+        raise RuntimeError("a real bug")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/_unit/bug")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "INTERNAL_ERROR"

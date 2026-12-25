@@ -102,3 +102,33 @@ groups:
         annotations:
           summary: Documents have been in a non-terminal status with no change for longer than the stuck threshold.
           runbook_url: docs/sre-runbooks/intake-queue-outage.md
+
+      - alert: EdgeRateLimiting
+        expr: sum(rate(securedox_edge_rate_limited_total{zone="api"}[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+          service_name: securedox-edge
+        annotations:
+          summary: nginx has been refusing more than 1 API request per second with 429 for 10 minutes. These never reach the API's own metrics.
+          runbook_url: docs/sre-runbooks/edge-rate-limiting.md
+
+      - alert: SignInRateLimiting
+        expr: sum(increase(securedox_edge_rate_limited_total{zone="auth"}[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+          service_name: securedox-edge
+        annotations:
+          summary: More than 30 sign-in attempts in 5 minutes were refused at the edge. Possible password guessing.
+          runbook_url: docs/sre-runbooks/edge-rate-limiting.md
+
+      - alert: EdgeMetricsDown
+        expr: up{job="securedox-edge"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          service_name: securedox-edge
+        annotations:
+          summary: Prometheus cannot scrape nginx's edge metrics, so edge rate limiting is invisible.
+          runbook_url: docs/sre-runbooks/edge-rate-limiting.md

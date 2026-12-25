@@ -199,6 +199,10 @@ test-edge: ## nginx production rate limits (base stack, before up-scale)
 test-scale: ## Scale suite against the scale profile (make up-scale first)
 	./tests/scale/run-scale.sh
 
+.PHONY: test-capacity
+test-capacity: ## Upload throughput ceiling on the scale profile -> reports/capacity.json
+	./tests/scale/capacity.sh
+
 # ---------------------------------------------------------------------------
 # Security
 # ---------------------------------------------------------------------------

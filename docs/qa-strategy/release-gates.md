@@ -336,6 +336,39 @@ Added on 2026-12-23, after Phase 0 measured each gap:
 - **Edge.** nginx crash-looped as configured and its rate limit answered
   503 with no `Retry-After`. It now runs unprivileged with a healthcheck and
   answers 429 with `Retry-After` (1 s for the API, 60 s for sign-in).
+- **Edge 429s are counted.** nginx answers rate-limited requests itself, so
+  the API never saw them. nginx now counts them in
+  `securedox_edge_rate_limited_total{zone="api"|"auth"}` (njs, shared memory,
+  port 9113 on the internal network only). Prometheus scrapes it, and three
+  alerts watch it: `EdgeRateLimiting`, `SignInRateLimiting` and
+  `EdgeMetricsDown` (runbook `docs/sre-runbooks/edge-rate-limiting.md`).
+- **The web image serves a build.** It used to run the Vite dev server: a
+  file watcher that used about a quarter of a CPU and is not meant to face
+  clients. It now builds the app and serves it from unprivileged nginx with a
+  read-only filesystem (7 MB of memory when idle). The API URL is read at
+  start, so one image serves every environment, and a value that is not a
+  plain URL stops the container.
+- **Database outages are 503, not 500.** A statement timeout, a dropped
+  connection or an exhausted pool now returns 503 `DATABASE_UNAVAILABLE` with
+  `Retry-After: 5`. The capacity search found this: a starved Postgres made
+  uploads fail with 500s, which tell a client nothing.
+- **API sessions have an idle-in-transaction limit too.** It is 60 s, against
+  15 s for the worker, because intake writes to storage inside its
+  transaction. Without a limit, a cut-off request keeps a table lock, and a
+  migration's `ALTER TABLE` then queues behind it, with every other query
+  queued behind that.
+- **Redis commands are bounded in time.** Neither the API's nor the worker's
+  Redis client had a socket timeout or keepalive. On a half-open connection
+  (a partition, a failover) a command hung until the kernel gave up on TCP
+  retransmits, which takes minutes. A worker back from a partition could then
+  stay silent and miss rejoining the consumer registry. Every client now
+  comes from `app.services.queue.connect_redis`: 5 s per command for the API,
+  10 s for the worker (longer than its 5 s blocking read), keepalive, and a
+  health check on connections idle for 30 s.
+- **Dead-letter triage.** `python -m worker.recovery --dead-letter [--apply]`
+  drops entries whose document has since finished, replays live ones with a
+  fresh retry budget, and leaves unreadable ones for a human. It replaces a
+  manual `LMOVE` that replayed blindly.
 - **A worker cut off mid-job.** The scale profile's partition scenario found
   three faults, each now fixed and pinned by a unit test:
   - The cut-off worker's open transaction kept row locks. The survivor's
@@ -363,23 +396,43 @@ so the largest tenant holds about a quarter (54,246) and the smallest 1,354.
 `make test-scale` (`tests/scale/run-scale.sh`) then runs `tests/scale/`, and
 `make test-edge` runs the nginx checks against the base stack.
 
-The suite runs nightly in `.github/workflows/scale-nightly.yml` (06:17 UTC,
-or by hand). It is not a required check: it takes too long for a PR, and a
-red run should start an investigation, not block a merge.
+The merge gate runs it too when a change needs it. The P2 area
+`scale_resilience` covers the queue, the worker, auth tokens across replicas,
+the database session and schema, the compose files and nginx (decision 6 of
+the plan). When a change touches one of those, the planner sets
+`needs_scale=true` and selects `reports/junit-scale.xml` and
+`reports/junit-edge.xml`. The evidence job then runs the edge checks with the
+other suites, and switches to the scale profile last, with a 100,000-row seed.
+A web-only or docs-only change never pays for it.
 
-| File                     | What it checks                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `test_edge.py`           | nginx answers 429 with `Retry-After`, runs unprivileged, and passes health checks   |
-| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                 |
-| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once  |
-| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object              |
-| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned            |
-| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows |
+The full suite also runs nightly in `.github/workflows/scale-nightly.yml`
+(06:17 UTC, or by hand), with the 200,000-row seed and the capacity search.
+That workflow is not a required check: a red run starts an investigation, it
+does not block a merge.
+
+| File                     | What it checks                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `test_edge.py`           | nginx answers 429 with `Retry-After` and counts each one; edge metrics stay internal |
+| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                  |
+| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once   |
+| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object               |
+| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned             |
+| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows  |
 
 Measured on a 2-CPU, 2 GB local Docker VM on 2026-12-23:
 
 - Upload p95 rose from 288 ms to 3,694 ms with 200 ms added to every
-  Postgres response (bound: 5,000 ms). No upload failed.
+  Postgres response. No upload failed.
+- Re-measured on 2026-12-25: an upload on a warm connection makes about 17
+  round trips (3.4 s at 200 ms). One that opens a new connection takes about
+  10.5 s, because asyncpg introspects the enum types and parses every
+  statement again on each new connection (seen in the Postgres statement
+  log). How many connections the pool replaces during the 20 uploads varies,
+  so the test bounds the median (5,000 ms) and the slowest upload
+  (15,000 ms) instead of p95. The API pool hands out the most recently used
+  connection first (`pool_use_lifo`), so light traffic stays on warm
+  connections. Known limit: after a database failover to a distant region,
+  every new connection pays that setup cost.
 - With Redis connections reset, uploads still got 202 and waited in the
   outbox until Redis came back.
 - Query times on the seeded table: tenant document list 1.25 ms (largest
@@ -388,6 +441,27 @@ Measured on a 2-CPU, 2 GB local Docker VM on 2026-12-23:
   `ix_documents_tenant_created_id` index, the smallest tenant's first page
   read 21,628 rows to discard them and took 19 to 20 ms, growing with the
   table.
+
+#### Capacity
+
+`make test-capacity` (`tests/scale/capacity.sh`, k6 script
+`tests/scale/k6/capacity.js`) uploads through nginx at a constant arrival
+rate, one 60 s step per rate (5, 10, 15, 20, 30, 40, 60, 80 per second after
+a 20 s warm-up), and waits for the workers to drain between steps. A step
+passes when upload p95, error rate and dropped iterations stay inside
+`release_thresholds` (800 ms, 1%, and 1%). It stops at the first failing step
+and writes `reports/capacity.json`:
+
+- `ceiling_rps`: the highest passing rate.
+- `processing_dps`: documents per second the workers finished in a step
+  where the backlog kept growing, so their full rate (null if no step
+  saturated them).
+- `sustainable_rps`: the lower of the two. Above it the backlog grows until
+  load shedding (`INTAKE_MAX_BACKLOG`) starts refusing uploads with 503.
+
+The nightly run writes the figures and the runner's CPU count to its step
+summary. Treat them as a trend on fixed hardware; production capacity needs
+the same script against staging.
 
 ### Making it required
 
@@ -460,15 +534,27 @@ Settings > Code security.
   `scripts/check-coverage-regression.ts` is not run by any workflow.
 - Scan results are not uploaded as SARIF, so the repository Security >
   Code scanning tab stays empty; read the `security-evidence` artifact.
-- No throughput ceiling has been measured. The numbers above come from a
-  2-CPU local VM and the CI smoke profile, so they show behaviour under
-  faults, not capacity. Measuring capacity needs a dedicated environment.
-- nginx answers rate-limited requests itself, so those 429s never reach the
-  API and are not counted in `securedox_rate_limit_triggered_total`. Read
-  them from the nginx access log until an exporter is added.
-- The merge gate does not yet tag changes that need the scale profile
-  (`needs_scale`); that waits on decision 6 in the plan. Until then the
-  scale suite runs nightly only.
+- The capacity ceiling is measured nightly on a 4-vCPU CI runner
+  (`make test-capacity`, "Capacity" below), not on production hardware. A
+  2-CPU local Docker VM cannot give a stable number: identical 30 to 60 s
+  runs at 4 uploads/s gave a p95 anywhere from 99 to 852 ms. Give Docker
+  Desktop more CPUs, or run it in staging, before quoting a local figure.
+- `scale_resilience` is P2: a failing scale run warns and never blocks.
+  Promote it to P1 once the nightly run has a green record in CI.
+- Open, found 2026-12-25: a dead worker can leave a row lock behind. The
+  partition scenario failed 1 run in 7 (pass record before that: 6 of 6).
+  Postgres ended the cut-off worker's idle sessions at 15 s, but the
+  document's row lock stayed held for about 85 s more. The surviving worker
+  hit the 5 s statement timeout on all 5 attempts and dead-lettered 1
+  document of 150. It was late, not lost: it reached VALIDATED after the
+  network healed, and dead-letter triage then dropped the stale entry. The holder was not caught; the likely cause is a session
+  of the dead worker left mid-message behind the proxy, which no Postgres
+  timeout covers. Proposed fix: workers set `application_name` to their
+  consumer id, and reaping a dead consumer also ends its sessions with
+  `pg_terminate_backend`. Prove it first with a reproduction that cuts a
+  message in half (a Toxiproxy `slicer` or `limit_data` toxic). Until then,
+  `python -m worker.recovery --dead-letter --apply` replays such a document
+  if it is still unfinished, or drops the entry if it finished.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

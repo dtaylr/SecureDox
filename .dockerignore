@@ -1,8 +1,11 @@
 node_modules
+# Any depth: a host apps/web/node_modules must never overwrite the image's own.
+**/node_modules
 .venv
 .git
 .next
 dist
+**/dist
 coverage
 artifacts
 reports

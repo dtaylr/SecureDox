@@ -143,3 +143,21 @@ class ServiceBusyError(AppError):
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
         self.headers["Retry-After"] = str(retry_after_seconds)
+
+
+class DatabaseUnavailableError(AppError):
+    """The database timed out, dropped the connection, or had none free.
+
+    These are transient: Postgres starved of CPU, a failover, a pool briefly
+    exhausted. 503 with Retry-After lets a client back off and try again; a 500
+    would read as a bug and give it no advice. The statement timeout bounds
+    how long a request waits before this answer.
+    """
+
+    code = "DATABASE_UNAVAILABLE"
+    http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+    message = "The database is temporarily unavailable. Retry later."
+
+    def __init__(self, message: str | None = None, *, retry_after_seconds: int = 5) -> None:
+        super().__init__(message)
+        self.headers["Retry-After"] = str(retry_after_seconds)

@@ -26,7 +26,8 @@ jobs:
   scale:
     name: scale suite
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Suite about 10 min; the capacity search adds up to 8 steps of 60 s plus drains.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -64,6 +65,19 @@ jobs:
       - name: k6 smoke through the load balancer
         run: API_BASE_URL=http://localhost:8080 ./scripts/run-performance.sh smoke
 
+      # Rising upload rates until p95, errors or dropped iterations leave
+      # release_thresholds. A measurement, not a check: the ceiling and the
+      # runner's CPU count go to the step summary and reports/capacity.json.
+      - name: Capacity (throughput ceiling)
+        if: always()
+        run: |
+          make test-capacity
+          python3 -c "
+          import json; r = json.load(open('reports/capacity.json'))
+          print('### Capacity'); print()
+          print(f\"Ceiling **{r['ceiling_rps']} uploads/s** within SLO, workers {r['processing_dps']} docs/s, sustainable **{r['sustainable_rps']}/s** on {r['environment']['docker_cpus']} CPUs.\")
+          " >> "$GITHUB_STEP_SUMMARY"
+
       - name: Stack logs
         if: failure()
         run: |
@@ -85,5 +99,7 @@ jobs:
             reports/junit-edge.xml
             reports/junit-scale.xml
             reports/performance-summary.json
+            reports/capacity.json
+            reports/capacity/
           if-no-files-found: warn
           retention-days: 30

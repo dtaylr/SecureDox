@@ -49,9 +49,9 @@ import signal
 import socket
 import time
 import uuid
+from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
-from redis.asyncio import Redis
 from redis.exceptions import WatchError
 
 from app.core.logging import (
@@ -68,7 +68,7 @@ from app.core.logging import (
 )
 from app.db.session import dispose_engine, get_sessionmaker
 from app.services import outbox
-from app.services.queue import RedisQueue
+from app.services.queue import RedisQueue, connect_redis
 from app.services.storage import build_storage
 from securedox_observability import (
     configure_tracing,
@@ -104,7 +104,11 @@ def backoff_delay(attempt: int, rng: random.Random = _RNG) -> float:
 class Worker:
     def __init__(self, settings: WorkerSettings) -> None:
         self._settings = settings
-        self._redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        # Any, as Redis.from_url returned before: redis-py's async methods are
+        # typed as unions (`Awaitable[int] | int`) that mypy cannot narrow.
+        self._redis: Any = connect_redis(
+            str(settings.redis_url), socket_timeout=settings.redis_socket_timeout
+        )
         self._processor = DocumentProcessor(
             storage=build_storage(settings.storage_backend, settings.storage_local_path),
             ocr=build_adapter(

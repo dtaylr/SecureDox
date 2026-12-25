@@ -96,6 +96,20 @@
           "expr": "sum(securedox_documents_stuck) by (status)"
         }
       ]
+    },
+    {
+      "id": 7,
+      "title": "Edge 429s (nginx rate limit)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(securedox_edge_rate_limited_total[5m])) by (zone)"
+        }
+      ]
     }
   ]
 }

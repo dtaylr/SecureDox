@@ -19,7 +19,7 @@ from worker_fakes import make_job
 
 from app.models import OutboxMessage
 from securedox_observability import metrics
-from securedox_shared import DocumentStatus, DocumentType
+from securedox_shared import DocumentStatus, DocumentType, IntakeJob
 from worker import recovery
 from worker.main import Worker
 from worker.settings import WorkerSettings
@@ -167,6 +167,60 @@ async def test_dry_run_lists_orphans_but_writes_nothing(
     assert report.orphans == [str(orphan.id)] and report.applied is False
     assert session.added == []
     session.commit.assert_not_awaited()
+
+
+# --- dead-letter triage --------------------------------------------------------
+
+
+async def _park(worker: Worker, *jobs: object) -> None:
+    await worker._redis.rpush(
+        "unit:intake:dead",
+        *[job if isinstance(job, str) else job.model_dump_json() for job in jobs],  # type: ignore[attr-defined]
+    )
+
+
+async def test_dead_letter_triage_drops_stale_replays_live_keeps_unreadable(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finished = make_job(attempt=5)
+    in_flight = make_job(attempt=5)
+    deleted = make_job(attempt=5)
+    await _park(worker, finished, in_flight, deleted, "not a job")
+    statuses = {
+        str(finished.document_id): DocumentStatus.VALIDATED,
+        str(in_flight.document_id): DocumentStatus.EXTRACTING,
+    }
+    monkeypatch.setattr(recovery, "document_statuses", AsyncMock(return_value=statuses))
+
+    report = await recovery.triage_dead_letters(
+        _session(), worker._redis, worker._settings, apply=True
+    )
+
+    assert report.entries == 4 and report.unreadable == 1
+    assert sorted(report.stale) == sorted([str(finished.document_id), str(deleted.document_id)])
+    assert report.replayable == [str(in_flight.document_id)]
+    assert await worker._redis.lrange("unit:intake:dead", 0, -1) == ["not a job"]
+    queued = await worker._redis.lrange("unit:intake", 0, -1)
+    assert len(queued) == 1
+    replayed = IntakeJob.model_validate_json(queued[0])
+    assert replayed.document_id == in_flight.document_id
+    assert replayed.attempt == 1, "a replay gets a fresh retry budget"
+
+
+async def test_dead_letter_dry_run_changes_nothing(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = make_job(attempt=5)
+    await _park(worker, job)
+    monkeypatch.setattr(recovery, "document_statuses", AsyncMock(return_value={}))
+
+    report = await recovery.triage_dead_letters(
+        _session(), worker._redis, worker._settings, apply=False
+    )
+
+    assert report.stale == [str(job.document_id)] and report.applied is False
+    assert await worker._redis.llen("unit:intake:dead") == 1
+    assert await worker._redis.llen("unit:intake") == 0
 
 
 def test_in_flight_is_exactly_the_non_terminal_statuses() -> None:

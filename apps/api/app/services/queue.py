@@ -18,6 +18,32 @@ from redis.asyncio import Redis
 from app.core.errors import QueueError
 from securedox_shared import DocumentType, IntakeJob
 
+#: Ping a pooled connection that sat idle this long before reusing it.
+REDIS_HEALTH_CHECK_SECONDS = 30
+
+
+def connect_redis(url: str, *, socket_timeout: float) -> Redis:
+    """A Redis client whose every command is bounded in time.
+
+    Without a socket timeout, a command on a half-open connection (the peer
+    vanished without closing it: a network partition, a failover, a NAT that
+    dropped the flow) waits for the kernel to give up on TCP retransmits,
+    which is minutes. The scale suite's partition scenario saw a worker that
+    came back from a partition stay silent that way. With it, the command
+    fails after `socket_timeout`, the caller's error handling retries, and the
+    pool opens a fresh connection. Keepalive finds dead idle connections; the
+    health check pings one before reuse after it sat idle.
+    """
+    client: Redis = Redis.from_url(
+        url,
+        decode_responses=True,
+        socket_timeout=socket_timeout,
+        socket_connect_timeout=min(socket_timeout, 5.0),
+        socket_keepalive=True,
+        health_check_interval=REDIS_HEALTH_CHECK_SECONDS,
+    )
+    return client
+
 
 class JobQueue(Protocol):
     async def enqueue(self, job: IntakeJob) -> None: ...

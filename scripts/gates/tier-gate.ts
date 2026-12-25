@@ -4,7 +4,8 @@
 //             running stack is needed to produce their evidence.
 //               --base <sha> --head <sha>   (or --files a,b,c)
 //               --output reports/merge-gate-plan.json
-//             Writes needs_stack=true|false, applicable_areas=a,b,c and
+//             Writes needs_stack=true|false, needs_scale=true|false (the scale
+//             profile is needed too), applicable_areas=a,b,c and
 //             reports=r1,r2 (the reports those areas read, so the workflow
 //             runs only the suites that write them) to $GITHUB_OUTPUT.
 //
@@ -33,6 +34,7 @@ import {
   evaluateGate,
   loadRiskPolicy,
   loadWaivers,
+  needsScale,
   needsStack,
   neededReports,
   renderMarkdown,
@@ -47,6 +49,7 @@ type Plan = {
   changed_files: string[] | null;
   applicable: Record<string, string[]>;
   needs_stack: boolean;
+  needs_scale: boolean;
   reports: string[];
 };
 
@@ -85,7 +88,8 @@ function runPlan(policy: RiskPolicy): void {
     // an applicable area reads the report that suite writes.
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `needs_stack=${plan.needs_stack}\napplicable_areas=${areas.join(",")}\n` +
+      `needs_stack=${plan.needs_stack}\nneeds_scale=${plan.needs_scale}\n` +
+        `applicable_areas=${areas.join(",")}\n` +
         `reports=${plan.reports.join(",")}\n`,
     );
   }
@@ -93,6 +97,7 @@ function runPlan(policy: RiskPolicy): void {
     `changed files: ${plan.changed_files === null ? "unknown (fail closed)" : plan.changed_files.length}\n` +
       `applicable areas: ${areas.length > 0 ? areas.join(", ") : "none"}\n` +
       `needs stack: ${plan.needs_stack}\n` +
+      `needs scale: ${plan.needs_scale}\n` +
       `reports: ${plan.reports.length > 0 ? plan.reports.join(", ") : "none"}`,
   );
 }
@@ -146,6 +151,7 @@ function buildPlan(policy: RiskPolicy): Plan {
       changed_files: null,
       applicable: Object.fromEntries(applicable),
       needs_stack: needsStack(policy, applicable),
+      needs_scale: needsScale(policy, applicable),
       reports: neededReports(policy, applicable),
     };
   }
@@ -166,6 +172,7 @@ function buildPlan(policy: RiskPolicy): Plan {
     changed_files: changed,
     applicable: Object.fromEntries(applicable),
     needs_stack: needsStack(policy, applicable),
+    needs_scale: needsScale(policy, applicable),
     reports: neededReports(policy, applicable),
   };
 }

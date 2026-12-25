@@ -102,6 +102,17 @@ def metric_on(container: str, port: int, name: str, **labels: str) -> float:
     )
 
 
+def edge_rate_limited(zone: str) -> float:
+    """securedox_edge_rate_limited_total{zone}: 429s nginx answered itself."""
+    container = containers("nginx")[0]
+    body = docker("exec", container, "wget", "-qO-", "http://127.0.0.1:9113/metrics")
+    return sum(
+        value
+        for sample, labels, value in scrape_text(body)
+        if sample == "securedox_edge_rate_limited_total" and labels.get("zone") == zone
+    )
+
+
 def busy_consumer() -> tuple[str, int] | None:
     """A worker consumer with jobs in its processing list: (hostname, count)."""
     for consumer in redis_cli("SMEMBERS", f"{QUEUE_NAME}:consumers").split():

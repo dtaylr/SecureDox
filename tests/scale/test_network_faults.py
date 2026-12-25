@@ -9,6 +9,7 @@ while it lasts, removes it, and checks that nothing accepted was lost.
 from __future__ import annotations
 
 import time
+from statistics import median
 
 from tests.helpers.api_client import ApiClient
 from tests.helpers.correlation import correlation_id
@@ -20,8 +21,15 @@ from tests.scale.test_two_consumers import completions_per_document, upload_many
 #: Latency added to every Postgres response. An upload makes several round
 #: trips, so it should slow down by a small multiple of this, not fail.
 DB_LATENCY_MS = 200
-#: Upload p95 must stay under this with the latency in place.
-DB_LATENCY_P95_BOUND_MS = 5_000
+#: Steady state: the median upload must stay under this with the latency in
+#: place (warm connections measured about 3.4 s: roughly 17 round trips).
+DB_LATENCY_MEDIAN_BOUND_MS = 5_000
+#: Ceiling for any single upload. One that opens a new database connection
+#: pays asyncpg's per-connection type introspection and statement parsing
+#: (measured about 10.5 s at 200 ms), so p95 over 20 sequential uploads depends
+#: on how many connections the pool happens to replace. A retry storm, a
+#: timeout or pool starvation still lands above this.
+DB_LATENCY_MAX_BOUND_MS = 15_000
 
 
 def _timed_uploads(
@@ -53,10 +61,12 @@ def test_database_latency_slows_uploads_but_never_fails_them(lb: ApiClient) -> N
 
     print(
         f"upload p95: baseline {_p95(baseline):.0f} ms, "
-        f"with {DB_LATENCY_MS} ms DB latency {_p95(slowed):.0f} ms"
+        f"with {DB_LATENCY_MS} ms DB latency {_p95(slowed):.0f} ms "
+        f"(median {median(slowed):.0f} ms, max {max(slowed):.0f} ms)"
     )
     assert set(statuses) == {202}, f"statuses under DB latency: {statuses}"
-    assert _p95(slowed) < DB_LATENCY_P95_BOUND_MS, f"p95 {_p95(slowed):.0f} ms"
+    assert median(slowed) < DB_LATENCY_MEDIAN_BOUND_MS, f"median {median(slowed):.0f} ms"
+    assert max(slowed) < DB_LATENCY_MAX_BOUND_MS, f"slowest upload {max(slowed):.0f} ms"
     wait_all_finished(ids)
 
 

@@ -30,6 +30,40 @@ def test_nginx_load_balancer_controls() -> None:
         assert expected in nginx
 
 
+def test_nginx_counts_the_429s_it_answers_itself() -> None:
+    template = read("infra/docker/nginx/default.conf.template")
+    main = read("infra/docker/nginx/nginx.conf")
+    script = read("infra/docker/nginx/edge_metrics.js")
+    compose = read("infra/docker/docker-compose.yml")
+    prometheus = read("observability/prometheus/prometheus.yml")
+
+    assert "load_module modules/ngx_http_js_module.so;" in main
+    assert "js_shared_dict_zone zone=edge_metrics" in template
+    assert "js_content edge.apiRateLimited;" in template
+    assert "js_content edge.authRateLimited;" in template
+    assert "listen 9113;" in template
+    assert "securedox_edge_rate_limited_total" in script
+    assert "./nginx/nginx.conf:/etc/nginx/nginx.conf:ro" in compose
+    assert "./nginx/edge_metrics.js:/etc/nginx/njs/edge_metrics.js:ro" in compose
+    assert '"9113:' not in compose, "edge metrics must stay on the internal network"
+    assert 'targets: ["nginx:9113"]' in prometheus
+
+
+def test_web_image_serves_a_build_not_the_dev_server() -> None:
+    dockerfile = read("apps/web/Dockerfile")
+    compose = read("infra/docker/docker-compose.yml")
+    web = compose.split("\n  web:\n", 1)[1].split("\n\n  ", 1)[0]
+
+    assert "npm run dev" not in dockerfile.split("FROM nginxinc", 1)[1]
+    assert "RUN npm run build" in dockerfile
+    assert "FROM nginxinc/nginx-unprivileged" in dockerfile
+    assert "read_only: true" in web
+    assert "/healthz" in web
+    # The API URL is read at start, so the value must not become script.
+    assert "*[!A-Za-z0-9:/._-]*" in read("infra/docker/web/40-runtime-config.sh")
+    assert "**/node_modules" in read(".dockerignore")
+
+
 def test_nginx_runs_unprivileged_and_is_health_checked() -> None:
     compose = read("infra/docker/docker-compose.yml")
     nginx = compose.split("\n  nginx:\n", 1)[1].split("\n\n  ", 1)[0]

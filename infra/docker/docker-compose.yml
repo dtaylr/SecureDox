@@ -50,6 +50,10 @@ services:
       # Load shedding: 503 + Retry-After once this many jobs are waiting.
       INTAKE_MAX_BACKLOG: ${INTAKE_MAX_BACKLOG:-5000}
       INTAKE_RETRY_AFTER_SECONDS: ${INTAKE_RETRY_AFTER_SECONDS:-30}
+      # A request cut off mid-transaction loses its session after this. Longer
+      # than the worker's 15 s: intake writes to storage inside its transaction,
+      # and no request outlives nginx's 60 s proxy_read_timeout anyway.
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${API_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000,http://localhost:8080}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-only-not-a-real-secret}
       AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-securedox-local}
@@ -154,13 +158,18 @@ services:
       context: ../..
       dockerfile: apps/web/Dockerfile
     environment:
+      # Read at container start (infra/docker/web/40-runtime-config.sh), not
+      # baked into the build, so one image serves every environment.
       VITE_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     ports:
       - "3000:3000"
+    # Static files from unprivileged nginx (uid 101); it writes only /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101
     cap_drop: ["ALL"]
     security_opt:
       - no-new-privileges:true
-    init: true
     networks: [frontend, backend]
     depends_on:
       api:
@@ -169,9 +178,11 @@ services:
       test:
         [
           "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:3000/healthz",
         ]
       interval: 10s
       timeout: 3s
@@ -192,6 +203,8 @@ services:
       - "8080:8080"
     volumes:
       - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/edge_metrics.js:/etc/nginx/njs/edge_metrics.js:ro
     read_only: true
     tmpfs:
       - /tmp:uid=101,gid=101

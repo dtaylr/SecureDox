@@ -61,6 +61,14 @@ class WorkerSettings(BaseSettings):
     #: Blocking pop timeout. Bounded so a shutdown signal is noticed promptly
     #: instead of after a job finally arrives.
     poll_timeout_seconds: int = Field(default=5, ge=1, le=60)
+
+    @property
+    def redis_socket_timeout(self) -> float:
+        """Bound on one Redis command. Longer than the blocking queue read
+        (BLMOVE waits up to poll_timeout_seconds), or every idle poll would
+        time out."""
+        return float(self.poll_timeout_seconds + 5)
+
     #: How often the outbox relay looks for jobs the API staged but could not
     #: publish (Redis down, or the API died between commit and publish).
     outbox_relay_interval_seconds: int = Field(default=10, ge=1, le=300)

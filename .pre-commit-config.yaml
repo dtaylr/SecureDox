@@ -20,7 +20,10 @@ repos:
         exclude: ^observability/grafana/dashboards/
       - id: check-yaml
         args: ["--allow-multiple-documents"]
-        exclude: ^infra/k8s/overlays/
+        # The scale override uses Compose's `!reset` tag, which plain YAML
+        # loaders reject. `docker compose config` validates it instead, and
+        # the scale-nightly workflow fails if it does not parse.
+        exclude: ^(infra/k8s/overlays/|infra/docker/docker-compose\.scale\.yml$)
       - id: check-toml
       - id: detect-private-key
       - id: no-commit-to-branch

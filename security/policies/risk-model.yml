@@ -33,6 +33,7 @@ risk_tiers:
       - visual_regression
       - exploratory_edge_cases
       - extended_chaos
+      - scale_resilience
 
 release_thresholds:
   critical_path_pass_rate_percent: 100
@@ -261,11 +262,13 @@ areas:
     owner: Platform/SRE
     # Unit tests cover retry, backoff, dead-lettering, poison messages, the
     # outbox relay, and at-least-once delivery across a worker crash or
-    # restart (test_worker_delivery); the DB test proves the outbox publishes
-    # on the stack.
+    # restart (test_worker_delivery); stale-write guards, stuck-document and
+    # dead-letter recovery (test_worker_recovery); the DB test proves the
+    # outbox publishes on the stack.
     paths:
       - apps/worker/worker/processor.py
       - apps/worker/worker/main.py
+      - apps/worker/worker/recovery.py
       - apps/worker/tests/**
       - apps/api/app/services/queue.py
       - apps/api/app/services/outbox.py
@@ -276,6 +279,7 @@ areas:
         tests:
           - apps.worker.tests.test_worker_retries
           - apps.worker.tests.test_worker_delivery
+          - apps.worker.tests.test_worker_recovery
       - kind: junit
         report: reports/junit-db.xml
         tests: [test_upload_stages_one_outbox_message_and_publishes_it]
@@ -370,3 +374,54 @@ areas:
           - test_backlog_over_its_limit_is_shed_with_retry_after
           - test_stranded_document_is_counted_then_recovered
           - test_recovery_leaves_a_document_with_a_live_job_alone
+
+  scale_resilience:
+    owner: Platform/SRE
+    # The scale profile (tests/scale, make up-scale): two API and two worker
+    # replicas behind nginx, Toxiproxy faults, a 100k-row volume seed. Plus the
+    # edge checks on the base stack (tests/scale/test_edge.py). Decision 6 of
+    # the 2026-12-23 plan: the queue, the worker, auth tokens across replicas,
+    # the database session and schema, and the edge. P2 until the nightly run
+    # has a green record in CI; then promote it to P1 (blocks, waivable).
+    paths:
+      - apps/worker/worker/main.py
+      - apps/worker/worker/processor.py
+      - apps/worker/worker/recovery.py
+      - apps/worker/worker/settings.py
+      - apps/api/app/services/queue.py
+      - apps/api/app/services/outbox.py
+      - apps/api/app/services/intake.py
+      - apps/api/app/core/security.py
+      - apps/api/app/db/session.py
+      - apps/api/app/models/document.py
+      - apps/api/alembic/versions/**
+      - infra/docker/docker-compose.yml
+      - infra/docker/docker-compose.scale.yml
+      - infra/docker/nginx/**
+      - infra/docker/toxiproxy/**
+      - infra/docker/seed-volume.sql
+      - tests/scale/**
+      - tests/helpers/idempotency.py
+    evidence:
+      - kind: junit
+        report: reports/junit-scale.xml
+        tests:
+          - test_scale_profile_runs_two_replicas_of_api_and_worker
+          - test_load_balancer_spreads_requests_across_both_api_replicas
+          - test_losing_an_api_replica_does_not_fail_reads
+          - test_killing_one_worker_mid_job_loses_nothing_and_finishes_nothing_twice
+          - test_identical_uploads_racing_across_replicas_have_one_effect
+          - test_database_latency_slows_uploads_but_never_fails_them
+          - test_redis_connection_resets_lose_no_upload
+          - test_partitioned_worker_has_its_jobs_reaped_by_the_other
+          - test_documents_list_reads_only_the_page
+          - test_documents_list_filtered_by_status_uses_the_status_index
+          - test_duplicate_lookup_uses_the_unique_index
+          - test_stuck_document_check_reads_only_in_flight_rows
+      - kind: junit
+        report: reports/junit-edge.xml
+        tests:
+          - test_nginx_is_up_and_proxies_health
+          - test_edge_metrics_are_served_for_both_zones_and_only_internally
+          - test_api_rate_limit_is_429_with_retry_after_after_the_burst
+          - test_sign_in_rate_limit_is_429_with_a_longer_retry_after

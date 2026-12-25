@@ -28,7 +28,15 @@ falls behind, or documents are stranded in a non-terminal status.
 
 - Restart the failed service: `docker compose -f infra/docker/docker-compose.yml --env-file .env up -d --wait redis worker`.
 - Do not replay outbox rows by hand. The worker's outbox relay publishes rows older than 30 seconds every 10 seconds.
-- A job that ended on the dead-letter queue can be replayed once the cause is fixed: `redis-cli LMOVE securedox:intake:dead securedox:intake LEFT RIGHT`.
+- Dead-letter queue: once the cause is fixed, sort it with a dry run, then apply. Entries whose document has since finished (or was deleted) are dropped; entries whose document is still in flight go back on the queue with a fresh retry budget (attempt 1); anything that is not a readable job stays for a human:
+
+  ```bash
+  docker compose -f infra/docker/docker-compose.yml --env-file .env exec worker python -m worker.recovery --dead-letter
+  docker compose -f infra/docker/docker-compose.yml --env-file .env exec worker python -m worker.recovery --dead-letter --apply
+  ```
+
+  Each entry is removed by its exact value in the same transaction as its replay, so it is safe while the worker runs.
+
 - Load shedding (`IntakeLoadShedding`) means the workers are behind, not broken. Add worker replicas or concurrency; raise `INTAKE_MAX_BACKLOG` only if the longer wait is acceptable (backlog / drain rate = wait).
 - Stuck documents (`DocumentsStuck`): list them with a dry run, then re-stage the ones that have no job left in Redis:
 

@@ -502,6 +502,25 @@ export function needsStack(
   );
 }
 
+/**
+ * Reports only the scale profile produces (two replicas, Toxiproxy, a
+ * 100k-row volume seed). The merge gate switches to that profile only when an
+ * applicable area reads one of them.
+ */
+export const SCALE_REPORTS: ReadonlySet<string> = new Set([
+  "reports/junit-scale.xml",
+]);
+
+/** True when an applicable area reads a report only the scale profile produces. */
+export function needsScale(
+  policy: RiskPolicy,
+  applicable: Map<string, string[]>,
+): boolean {
+  return neededReports(policy, applicable).some((report) =>
+    SCALE_REPORTS.has(report),
+  );
+}
+
 function summarizeFiles(files: string[]): string {
   const shown = files.slice(0, 3).join(", ");
   return files.length > 3 ? `${shown} (+${files.length - 3} more)` : shown;

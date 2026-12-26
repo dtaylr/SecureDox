@@ -58,6 +58,14 @@ class DocumentNotVisibleError(Exception):
     """The job arrived before the API's transaction made the document visible."""
 
 
+class JobSupersededError(Exception):
+    """Another worker moved the document on while this one ran OCR.
+
+    Happens when this worker was cut off mid-job and the job was reaped and
+    finished elsewhere. Writing its results now would finish the document twice.
+    """
+
+
 # A job younger than this whose document is missing is treated as "not
 # committed yet" and retried. Older jobs keep the stale-message behaviour.
 # Comfortably longer than the whole retry schedule (1s + 4s + 15s ...).
@@ -118,6 +126,27 @@ class DocumentProcessor:
             )
             return ProcessingOutcome(document.id, document.status, 0.0)
 
+        # End the read transaction before fetching from storage: no I/O runs
+        # inside a transaction, so the idle-in-transaction timeout only ever
+        # fires on a worker that has gone silent.
+        await session.commit()
+        try:
+            return await self._run(session, audit, document, started)
+        except JobSupersededError:
+            logger.info(
+                "job_superseded",
+                document_id=str(document.id),
+                status=document.status.value,
+            )
+            return ProcessingOutcome(document.id, document.status, time.perf_counter() - started)
+
+    async def _run(
+        self,
+        session: AsyncSession,
+        audit: AuditService,
+        document: Document,
+        started: float,
+    ) -> ProcessingOutcome:
         try:
             content = await self._fetch_and_verify(document)
         except IntegrityError as exc:
@@ -181,6 +210,10 @@ class DocumentProcessor:
         document: Document,
         content: bytes,
     ) -> ExtractionResult:
+        # The read that loaded this document has ended, and storage was read
+        # since. Re-read under a row lock: another worker may have finished it.
+        if (await self._reload_locked(session, document)).is_terminal:
+            raise JobSupersededError(str(document.id))
         await self._advance(session, document, DocumentStatus.EXTRACTING)
         await audit.record(
             action=AuditAction.EXTRACTION_STARTED,
@@ -201,6 +234,12 @@ class DocumentProcessor:
                     content=content,
                 )
             )
+
+        # OCR ran outside any transaction, so the job may have been reaped and
+        # finished by another worker meanwhile. Lock the row and re-read it;
+        # carry on only if it is still the extraction this worker started.
+        if await self._reload_locked(session, document) != DocumentStatus.EXTRACTING:
+            raise JobSupersededError(str(document.id))
 
         document.ocr_provider = extraction.provider
         document.page_count = extraction.page_count
@@ -311,6 +350,19 @@ class DocumentProcessor:
     # --- state helpers -----------------------------------------------------
 
     @staticmethod
+    async def _reload_locked(session: AsyncSession, document: Document) -> DocumentStatus:
+        """Lock the document row, reload it, and return its committed status.
+
+        Every status change starts with this, in the transaction that makes the
+        change. The lock is held until that transaction ends, so a second worker
+        that reaches the same point waits, then sees what this one committed.
+        Deciding from an earlier read instead lets a worker that was cut off
+        overwrite a finished document when its network comes back.
+        """
+        await session.refresh(document, with_for_update=True)
+        return document.status
+
+    @staticmethod
     async def _advance(session: AsyncSession, document: Document, target: DocumentStatus) -> None:
         """Move a document forward, refusing an illegal transition.
 
@@ -339,6 +391,8 @@ class DocumentProcessor:
         reason: str,
     ) -> None:
         """Put a document into a terminal failure state and record why."""
+        if (await self._reload_locked(session, document)).is_terminal:
+            raise JobSupersededError(str(document.id))
         await self._advance(session, document, status)
         document.rejection_reason = reason[:1000]
         document.processed_at = datetime.now(UTC)

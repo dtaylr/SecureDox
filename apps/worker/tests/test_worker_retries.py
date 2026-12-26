@@ -117,10 +117,46 @@ async def test_backoff_grows_with_each_attempt(
         await worker._retry(make_job(attempt=attempt), reason="timeout")
 
     scheduled = await worker._redis.zrange("unit:intake:delayed", 0, -1, withscores=True)
-    by_attempt = {IntakeJob.model_validate_json(raw).attempt: due for raw, due in scheduled}
-    assert by_attempt == {2: 1_000_001.0, 3: 1_000_004.0, 4: 1_000_015.0, 5: 1_000_060.0}
+    waits = {
+        IntakeJob.model_validate_json(raw).attempt: due - 1_000_000.0 for raw, due in scheduled
+    }
+    # Each wait is its base (1, 4, 15, 60 s) with +/-50% jitter.
+    for next_attempt, base in {2: 1, 3: 4, 4: 15, 5: 60}.items():
+        assert 0.5 * base <= waits[next_attempt] <= 1.5 * base, (next_attempt, waits)
     # Nothing is on the queue until its backoff has elapsed.
     assert await _queued(worker, "unit:intake") == []
+
+
+def test_jitter_spreads_retries_that_failed_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    """200 jobs failing at once must not all come back in the same second."""
+    import random
+
+    from worker import main as worker_main
+
+    monkeypatch.setattr(worker_main, "_BACKOFF_SECONDS", (1, 4, 15, 60, 120))
+    rng = random.Random(1234)  # noqa: S311 - seeded so the assertion is not flaky
+    waits = [worker_main.backoff_delay(3, rng) for _ in range(200)]
+
+    assert min(waits) >= 7.5 and max(waits) <= 22.5
+    per_second: dict[int, int] = {}
+    for wait in waits:
+        per_second[int(wait)] = per_second.get(int(wait), 0) + 1
+    # Without jitter all 200 land in one second (peak/mean = 200 / 1).
+    # With +/-50% they spread over ~15 one-second buckets.
+    assert len(per_second) >= 12
+    assert max(per_second.values()) <= 200 * 0.15
+
+
+def test_jitter_keeps_the_mean_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    import random
+
+    from worker import main as worker_main
+
+    monkeypatch.setattr(worker_main, "_BACKOFF_SECONDS", (1, 4, 15, 60, 120))
+    rng = random.Random(99)  # noqa: S311 - seeded test RNG
+    waits = [worker_main.backoff_delay(4, rng) for _ in range(5000)]
+
+    assert abs(sum(waits) / len(waits) - 60) < 1.5
 
 
 # --- the processor's visibility backstop ------------------------------------

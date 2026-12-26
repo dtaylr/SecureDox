@@ -29,27 +29,55 @@ AfterCommitCallback = Callable[[], Awaitable[None]]
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+#: Overrides `service_name` as this process's Postgres application_name.
+_application_name: str | None = None
+
+#: Postgres truncates application_name to 63 bytes (NAMEDATALEN - 1).
+APPLICATION_NAME_MAX = 63
+
+
+def set_application_name(name: str) -> None:
+    """Name this process's database sessions in pg_stat_activity.
+
+    The worker passes its consumer id, so a worker that reaps a dead consumer
+    can find and end that consumer's sessions. Takes effect only if called
+    before the engine is created; the engine keeps the name it was built with.
+    """
+    global _application_name
+    if _engine is None:
+        _application_name = name[:APPLICATION_NAME_MAX]
 
 
 def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        server_settings = {
+            "application_name": _application_name or settings.service_name,
+            "statement_timeout": str(settings.db_statement_timeout_ms),
+        }
+        if settings.db_idle_in_transaction_timeout_ms > 0:
+            server_settings["idle_in_transaction_session_timeout"] = str(
+                settings.db_idle_in_transaction_timeout_ms
+            )
         _engine = create_async_engine(
             str(settings.database_url),
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
             pool_pre_ping=True,
+            # Hand out the most recently used connection. With FIFO, light
+            # traffic rotates through every pooled connection, so a burst's
+            # connections all reach pool_recycle together and get replaced one
+            # after another, each with a cold statement cache (about 35 round
+            # trips; ~7 s per request with 200 ms to the database, measured by
+            # tests/scale). LIFO keeps a few warm connections in use and lets
+            # the spares sit idle.
+            pool_use_lifo=True,
             # Recycle below the typical 5-minute proxy idle timeout so we never
             # hand out a connection the network has already dropped.
             pool_recycle=280,
             echo=False,
-            connect_args={
-                "server_settings": {
-                    "application_name": settings.service_name,
-                    "statement_timeout": str(settings.db_statement_timeout_ms),
-                }
-            },
+            connect_args={"server_settings": server_settings},
         )
     return _engine
 

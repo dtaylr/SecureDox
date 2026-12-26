@@ -9,14 +9,17 @@ import {
   RefreshCw,
   Save,
   Send,
-  ShieldCheck
+  ShieldCheck,
 } from "lucide-react";
 import "./styles.css";
 
+// The container's runtime setting wins (public/config.js); an empty value
+// means "not set". Then the build-time variables, then the local default.
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ??
-  import.meta.env.NEXT_PUBLIC_API_BASE_URL ??
-  "http://localhost:8000";
+  window.__SECUREDOX_CONFIG__?.apiBaseUrl ||
+  (import.meta.env.VITE_API_BASE_URL ??
+    import.meta.env.NEXT_PUBLIC_API_BASE_URL ??
+    "http://localhost:8000");
 
 type Role = "admin" | "reviewer" | "uploader";
 type DocumentStatus =
@@ -101,8 +104,13 @@ type ApiError = {
 
 function statusTone(status: DocumentStatus): string {
   if (status === "VALIDATED") return "good";
-  if (status === "REJECTED" || status === "FAILED" || status === "QUARANTINED") return "bad";
-  if (status === "EXTRACTING" || status === "VALIDATING" || status === "REVIEW_REQUIRED") {
+  if (status === "REJECTED" || status === "FAILED" || status === "QUARANTINED")
+    return "bad";
+  if (
+    status === "EXTRACTING" ||
+    status === "VALIDATING" ||
+    status === "REVIEW_REQUIRED"
+  ) {
     return "busy";
   }
   return "plain";
@@ -127,7 +135,10 @@ function correlationId(prefix = "web"): string {
   if (globalThis.crypto?.randomUUID) {
     return `${prefix}-${globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
   }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`.slice(0, 64);
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`.slice(
+    0,
+    64,
+  );
 }
 
 function App() {
@@ -147,9 +158,9 @@ function App() {
 
   const authHeaders = useMemo(
     () => ({
-      Authorization: `Bearer ${token}`
+      Authorization: `Bearer ${token}`,
     }),
-    [token]
+    [token],
   );
 
   async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -158,8 +169,8 @@ function App() {
       headers: {
         "X-Correlation-ID": correlationId(),
         ...(token ? authHeaders : {}),
-        ...(init.headers ?? {})
-      }
+        ...(init.headers ?? {}),
+      },
     });
     if (!response.ok) {
       throw new Error(await parseError(response));
@@ -178,8 +189,8 @@ function App() {
         body: JSON.stringify({
           username: role,
           password: "securedox-demo",
-          tenant_id: tenantId
-        })
+          tenant_id: tenantId,
+        }),
       });
       setToken(data.access_token);
       setMessage(`Signed in as ${role}`);
@@ -193,7 +204,10 @@ function App() {
   // Only a refresh the user asked for clears the notice. The refreshes that
   // follow sign-in and upload must keep their confirmation visible, or the
   // "Signed in as ..." and "Upload accepted: ..." messages vanish immediately.
-  async function refresh(preferredDocumentId = selectedId, { clearMessage = true } = {}) {
+  async function refresh(
+    preferredDocumentId = selectedId,
+    { clearMessage = true } = {},
+  ) {
     if (!token) return;
     setBusy(true);
     if (clearMessage) setMessage("");
@@ -202,7 +216,7 @@ function App() {
         api<Page<DocumentSummary>>("/api/v1/documents?limit=25"),
         role === "admin"
           ? api<AdminStatus>("/api/v1/admin/status")
-          : Promise.resolve<AdminStatus | null>(null)
+          : Promise.resolve<AdminStatus | null>(null),
       ]);
       setDocuments(docs.items);
       setAdminStatus(status);
@@ -226,8 +240,11 @@ function App() {
     setDetail(next);
     setCorrections(
       Object.fromEntries(
-        next.extracted_fields.map((field) => [field.field_name, field.value ?? ""])
-      )
+        next.extracted_fields.map((field) => [
+          field.field_name,
+          field.value ?? "",
+        ]),
+      ),
     );
   }
 
@@ -240,10 +257,13 @@ function App() {
     form.append("document_type", uploadType);
     form.append("file", uploadFile, uploadFile.name);
     try {
-      const created = await api<{ id: string; status: DocumentStatus }>("/api/v1/documents", {
-        method: "POST",
-        body: form
-      });
+      const created = await api<{ id: string; status: DocumentStatus }>(
+        "/api/v1/documents",
+        {
+          method: "POST",
+          body: form,
+        },
+      );
       setSelectedId(created.id);
       setMessage(`Upload accepted: ${created.status}`);
       await refresh(created.id, { clearMessage: false });
@@ -265,8 +285,8 @@ function App() {
         body: JSON.stringify({
           field_name: field.field_name,
           value,
-          reason: "Reviewed in phase 2 web app"
-        })
+          reason: "Reviewed in phase 2 web app",
+        }),
       });
       await loadDetail(detail.id);
       setMessage(`${field.field_name} saved`);
@@ -281,11 +301,14 @@ function App() {
     if (!detail) return;
     setBusy(true);
     try {
-      await api<{ submitted: boolean }>(`/api/v1/documents/${detail.id}/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: reviewNote || null })
-      });
+      await api<{ submitted: boolean }>(
+        `/api/v1/documents/${detail.id}/submit`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: reviewNote || null }),
+        },
+      );
       await refresh();
       setMessage("Review submitted");
     } catch (error) {
@@ -309,12 +332,18 @@ function App() {
           <h1>Document Intake</h1>
         </div>
         <form className="auth-strip" onSubmit={login}>
-          <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
+          <select
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+          >
             <option value="admin">Admin</option>
             <option value="reviewer">Reviewer</option>
             <option value="uploader">Uploader</option>
           </select>
-          <input value={tenantId} onChange={(event) => setTenantId(event.target.value)} />
+          <input
+            value={tenantId}
+            onChange={(event) => setTenantId(event.target.value)}
+          />
           <button type="submit" disabled={busy}>
             <LogIn size={16} />
             Sign in
@@ -340,7 +369,10 @@ function App() {
               <FileUp size={18} />
               <h2>Upload</h2>
             </div>
-            <select value={uploadType} onChange={(event) => setUploadType(event.target.value)}>
+            <select
+              value={uploadType}
+              onChange={(event) => setUploadType(event.target.value)}
+            >
               <option value="LOAN">Loan</option>
               <option value="INSURANCE">Insurance</option>
               <option value="MEDICAL">Medical</option>
@@ -349,7 +381,9 @@ function App() {
             <input
               type="file"
               accept="application/pdf,image/png,image/jpeg,image/tiff"
-              onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
+              onChange={(event) =>
+                setUploadFile(event.target.files?.[0] ?? null)
+              }
             />
             <button type="submit" disabled={!token || !uploadFile || busy}>
               <FileUp size={16} />
@@ -370,7 +404,9 @@ function App() {
                 onClick={() => void loadDetail(document.id)}
               >
                 <span>{document.original_filename}</span>
-                <span className={`pill ${statusTone(document.status)}`}>{document.status}</span>
+                <span className={`pill ${statusTone(document.status)}`}>
+                  {document.status}
+                </span>
               </button>
             ))}
           </div>
@@ -391,7 +427,9 @@ function App() {
                     {detail.ocr_provider ?? "pending OCR"}
                   </p>
                 </div>
-                <span className={`pill ${statusTone(detail.status)}`}>{detail.status}</span>
+                <span className={`pill ${statusTone(detail.status)}`}>
+                  {detail.status}
+                </span>
               </div>
 
               <div className="fields-grid">
@@ -399,7 +437,9 @@ function App() {
                   <div className="field-row" key={field.field_name}>
                     <div>
                       <strong>{field.field_name}</strong>
-                      <span>{Math.round(field.confidence * 100)}% confidence</span>
+                      <span>
+                        {Math.round(field.confidence * 100)}% confidence
+                      </span>
                     </div>
                     <input
                       value={corrections[field.field_name] ?? ""}
@@ -407,11 +447,15 @@ function App() {
                       onChange={(event) =>
                         setCorrections((current) => ({
                           ...current,
-                          [field.field_name]: event.target.value
+                          [field.field_name]: event.target.value,
                         }))
                       }
                     />
-                    <button type="button" onClick={() => void saveField(field)} disabled={busy}>
+                    <button
+                      type="button"
+                      onClick={() => void saveField(field)}
+                      disabled={busy}
+                    >
                       <Save size={16} />
                     </button>
                   </div>
@@ -421,7 +465,9 @@ function App() {
               <div className="validation-list">
                 {detail.validation_results.map((result) => (
                   <div className="validation-row" key={result.rule_id}>
-                    <span className={`pill ${result.status === "PASS" ? "good" : "bad"}`}>
+                    <span
+                      className={`pill ${result.status === "PASS" ? "good" : "bad"}`}
+                    >
                       {result.status}
                     </span>
                     <strong>{result.rule_id}</strong>
@@ -493,5 +539,5 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />
-  </React.StrictMode>
+  </React.StrictMode>,
 );

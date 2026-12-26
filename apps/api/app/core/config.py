@@ -42,9 +42,24 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 5
     db_statement_timeout_ms: int = 5_000
+    #: Postgres ends a session that sits idle inside a transaction this long,
+    #: which releases its row locks. Without it, a client that loses the
+    #: network mid-transaction (half-open TCP) keeps its locks until TCP
+    #: keepalive gives up, which is hours by default, and a later migration's
+    #: ALTER TABLE queues behind it, then every query behind that. 0 leaves the
+    #: server default (off). Compose sets 15 s for the worker (no I/O inside a
+    #: transaction) and 60 s for the API (intake writes storage mid-transaction).
+    db_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0)
 
     redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
+    #: Upper bound on any one Redis command (see app.services.queue.connect_redis).
+    redis_socket_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     queue_name: str = "securedox:intake"
+    #: Load shedding. When this many jobs are already waiting, new uploads get
+    #: 503 + Retry-After instead of growing the backlog without bound. 0 turns
+    #: shedding off. Size it from drain rate x the longest acceptable wait.
+    intake_max_backlog: int = Field(default=5_000, ge=0)
+    intake_retry_after_seconds: int = Field(default=30, ge=1, le=3600)
 
     # --- http ---
     api_host: str = "0.0.0.0"  # noqa: S104 — bound inside a container network

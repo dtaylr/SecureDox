@@ -34,6 +34,9 @@ FAULT_VARIABLES = frozenset(
         "OCR_TIMEOUT_SECONDS",
         "OCR_DEGRADATION_RATE",
         "WORKER_MAX_RETRIES",
+        "INTAKE_MAX_BACKLOG",
+        "STUCK_CHECK_INTERVAL_SECONDS",
+        "STUCK_DOCUMENT_AFTER_SECONDS",
     }
 )
 
@@ -134,6 +137,18 @@ def redis_cli(*args: str) -> str:
     return compose("exec", "-T", "redis", "redis-cli", "--raw", *args).stdout.strip()
 
 
+def psql(sql: str) -> str:
+    """Run one SQL statement in the postgres container; unaligned, tuples only."""
+    return compose(
+        "exec", "-T", "postgres", "psql", "-U", "securedox", "-d", "securedox", "-tAc", sql
+    ).stdout.strip()
+
+
+def worker_exec(*args: str) -> str:
+    """Run a command inside the worker container (an operator's shell)."""
+    return compose("exec", "-T", "worker", *args).stdout
+
+
 def run_node(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     """Run a repository TypeScript script the way package.json's gate scripts do."""
     node = shutil.which("node")
@@ -166,8 +181,13 @@ def scrape(url: str) -> list[tuple[str, dict[str, str], float]]:
     """Return every sample on a Prometheus endpoint as (name, labels, value)."""
     response = httpx.get(url, timeout=5)
     response.raise_for_status()
+    return scrape_text(response.text)
+
+
+def scrape_text(body: str) -> list[tuple[str, dict[str, str], float]]:
+    """Parse Prometheus text exposition into (name, labels, value) samples."""
     samples: list[tuple[str, dict[str, str], float]] = []
-    for line in response.text.splitlines():
+    for line in body.splitlines():
         if not line or line.startswith("#"):
             continue
         match = _SAMPLE.match(line)

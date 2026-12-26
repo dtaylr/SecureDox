@@ -109,8 +109,25 @@ documents_in_flight = Gauge(
 # --- Queue / worker --------------------------------------------------------
 queue_depth = Gauge(
     "securedox_queue_depth",
-    "Jobs waiting on the intake queue.",
+    "Jobs in each part of the intake pipeline: intake (waiting), delayed "
+    "(waiting for a retry), processing (taken by a consumer), dead (dead-letter).",
     ("queue",),
+    registry=REGISTRY,
+    multiprocess_mode="liveall",
+)
+
+intake_shed_total = Counter(
+    "securedox_intake_shed_total",
+    "Uploads refused with 503 + Retry-After because the backlog was over its limit.",
+    ("tenant_id",),
+    registry=REGISTRY,
+)
+
+documents_stuck = Gauge(
+    "securedox_documents_stuck",
+    "Documents in a non-terminal status that have not changed for longer than "
+    "the stuck threshold, by status.",
+    ("status",),
     registry=REGISTRY,
     multiprocess_mode="liveall",
 )

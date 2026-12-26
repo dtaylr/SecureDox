@@ -68,10 +68,45 @@ def test_nginx_runs_unprivileged_and_is_health_checked() -> None:
     compose = read("infra/docker/docker-compose.yml")
     nginx = compose.split("\n  nginx:\n", 1)[1].split("\n\n  ", 1)[0]
 
-    assert "nginxinc/nginx-unprivileged" in nginx
+    assert "dockerfile: infra/docker/nginx/Dockerfile" in nginx
+    assert "FROM nginxinc/nginx-unprivileged" in read("infra/docker/nginx/Dockerfile")
     assert 'cap_drop: ["ALL"]' in nginx
     assert "cap_add" not in nginx, "the unprivileged image needs no capabilities"
     assert "healthcheck:" in nginx, "without it, compose --wait accepts a crash-looping nginx"
+
+
+def test_nginx_looks_up_upstreams_at_run_time() -> None:
+    """A name read only at start crash-looped nginx while the API was down and
+    sent every request to a replaced container's old address (all 502)."""
+    template = read("infra/docker/nginx/default.conf.template")
+    compose = read("infra/docker/docker-compose.yml")
+    nginx = compose.split("\n  nginx:\n", 1)[1].split("\n\n  ", 1)[0]
+
+    assert "resolver ${NGINX_LOCAL_RESOLVERS}" in template
+    for upstream in ("api:8000", "web:3000"):
+        assert f"server {upstream} resolve" in template, upstream
+    assert template.count("zone securedox_") == 2, "`resolve` needs a shared zone"
+    # The keepalive pool stays: without it tail latency doubled (measured).
+    assert "keepalive 32;" in template
+    # A dead replica's address never answers: fail fast, try the next one.
+    assert template.count("proxy_connect_timeout 2s;") == 2
+    assert template.count("proxy_next_upstream_tries 3;") == 2
+    assert 'NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"' in nginx
+    assert "LOCAL_RESOLVERS" in nginx.split("NGINX_ENVSUBST_FILTER:", 1)[1].splitlines()[0]
+
+
+def test_shipped_images_pin_their_base_by_digest() -> None:
+    """A tag can move under a scan result; a digest cannot."""
+    for path in ("apps/web/Dockerfile", "infra/docker/nginx/Dockerfile"):
+        bases = [line for line in read(path).splitlines() if line.startswith("FROM nginxinc/")]
+        assert bases, path
+        assert all("@sha256:" in line for line in bases), path
+
+
+def test_the_image_scan_covers_the_edge_proxy() -> None:
+    scan = read("scripts/scan-container.sh")
+    assert "securedox/edge:local" in scan
+    assert "build api worker web nginx" in scan
 
 
 def test_docker_compose_hardening_controls() -> None:

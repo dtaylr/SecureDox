@@ -12,12 +12,15 @@ if ! command -v trivy >/dev/null 2>&1; then
   exit 127
 fi
 
-docker compose -f infra/docker/docker-compose.yml --env-file .env build api worker web
+# The images that ship: our three services and the edge proxy. Postgres,
+# Redis, Prometheus and Grafana here are local stand-ins for managed or
+# separately run services, so they are not scanned as part of this product.
+docker compose -f infra/docker/docker-compose.yml --env-file .env build api worker web nginx
 
 tmp_report="$(mktemp)"
 printf '{"SchemaVersion":2,"Results":[]}' > reports/trivy-images.json
 
-for image in securedox/api:local securedox/worker:local securedox/web:local; do
+for image in securedox/api:local securedox/worker:local securedox/web:local securedox/edge:local; do
   trivy image \
     --config security/trivy/trivy.yaml \
     --scanners vuln \

@@ -1,5 +1,5 @@
-# Rendered by the nginx image's envsubst step (only NGINX_API_* variables,
-# see NGINX_ENVSUBST_FILTER in docker-compose.yml). Production defaults:
+# Rendered by the nginx image's envsubst step (only NGINX_API_* variables and
+# NGINX_LOCAL_RESOLVERS, see NGINX_ENVSUBST_FILTER in docker-compose.yml). Production defaults:
 # NGINX_API_RATE=10r/s, NGINX_API_BURST=30. The scale profile raises them so
 # one load generator can stand in for many users.
 limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate=${NGINX_API_RATE};
@@ -19,13 +19,30 @@ map $http_x_correlation_id $securedox_correlation_id {
   "" $request_id;
 }
 
+# Look service names up again at run time, not once at start. A name read
+# only at start made nginx exit when the API was not up yet ("host not found
+# in upstream", 12 restarts) and keep sending traffic to a replaced
+# container's old address (every request 502 until nginx restarted). The
+# image's entrypoint sets NGINX_LOCAL_RESOLVERS from /etc/resolv.conf, so this
+# follows Docker's or the cluster's DNS. `resolve` needs the shared zone.
+#
+# Known limit (measured 2026-12-26): when an API replica dies abruptly, the
+# retry can land on the dead address again, so 1 kill in 12 gave one 504 on
+# the first request. A per-request variable avoided that but dropped the
+# keepalive pool and doubled tail latency, so the pool was kept. max_fails=1
+# takes a failed replica out for 10 s after its first failure.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+resolver_timeout 5s;
+
 upstream securedox_api {
-  server api:8000 max_fails=3 fail_timeout=10s;
+  zone securedox_api 64k;
+  server api:8000 resolve max_fails=1 fail_timeout=10s;
   keepalive 32;
 }
 
 upstream securedox_web {
-  server web:3000 max_fails=3 fail_timeout=10s;
+  zone securedox_web 64k;
+  server web:3000 resolve max_fails=3 fail_timeout=10s;
   keepalive 16;
 }
 
@@ -73,7 +90,11 @@ server {
     proxy_set_header X-Correlation-ID $securedox_correlation_id;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_connect_timeout 5s;
+    # A connect inside the network takes milliseconds; a dead replica's
+    # address never answers. Fail fast and try the next replica.
+    proxy_connect_timeout 2s;
+    proxy_next_upstream error timeout;
+    proxy_next_upstream_tries 3;
     proxy_send_timeout 60s;
     proxy_read_timeout 60s;
   }
@@ -117,7 +138,11 @@ server {
     proxy_set_header X-Correlation-ID $securedox_correlation_id;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_connect_timeout 5s;
+    # A connect inside the network takes milliseconds; a dead replica's
+    # address never answers. Fail fast and try the next replica.
+    proxy_connect_timeout 2s;
+    proxy_next_upstream error timeout;
+    proxy_next_upstream_tries 3;
     proxy_read_timeout 60s;
   }
 }

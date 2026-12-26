@@ -401,6 +401,30 @@ Added on 2026-12-23, after Phase 0 measured each gap:
     `test_a_dead_consumers_stuck_session_is_ended_when_it_is_reaped`, which
     builds that session against the real stack (lock freed in about 3 s;
     20 s timeout when the reaper cannot match it).
+- **Image CVEs, found by the release security policy on 2026-12-26.** The
+  web image's base (`nginx-unprivileged:1.27-alpine`, Alpine 3.21.3) had 3
+  critical CVEs (libssl3, libcrypto3, brotli-libs). It now uses
+  `1.31-alpine-slim` (Alpine 3.24.2, 0 criticals; the slim variant drops the
+  njs, xslt and geoip modules a static file server never needs). The edge
+  proxy ran the same old image and was never scanned. It now builds
+  `securedox/edge:local` from `infra/docker/nginx/Dockerfile` (full
+  `1.31-alpine` for njs, plus `brotli-libs=1.2.1-r0` until the base image
+  ships the fix: 0 criticals), and `scripts/scan-container.sh` scans it.
+  Both bases are pinned by digest, so a scan result holds until a pin is
+  moved on purpose. Not scanned, because they stand in for managed or
+  separately run services: Postgres (1 critical), Prometheus (5), Grafana
+  (10), Toxiproxy (2); upgrade them where you run them.
+- **nginx looks up the API and web containers at run time.** It read the
+  names once at start, so it exited while the API was down ("host not found
+  in upstream", 12 restarts) and kept sending traffic to a replaced
+  container's old address: with the API on a new IP, every request through
+  nginx was 502 until nginx restarted. The upstreams now use `resolve` with
+  the container's own DNS servers (`NGINX_LOCAL_RESOLVERS`, answers cached
+  10 s), keep their keepalive pools, and fail over fast (connect timeout 2 s,
+  3 tries, a failed API replica out for 10 s). Measured after the fix: the
+  API on a new IP gives 401 (the API answering) on every request, and nginx
+  starts with the API stopped, serves the web app, and recovers when the API
+  returns, with no restarts. See Known limits for an abrupt replica crash.
 
 ### Scale profile
 
@@ -557,6 +581,14 @@ Settings > Code security.
   Desktop more CPUs, or run it in staging, before quoting a local figure.
 - `scale_resilience` is P2: a failing scale run warns and never blocks.
   Promote it to P1 once the nightly run has a green record in CI.
+- When an API replica dies abruptly, nginx can retry the dead address once
+  more, so the first request after the crash can get a 504: 1 kill in 12 on
+  2026-12-26, so `test_losing_an_api_replica_does_not_fail_reads` (P2) can
+  fail now and then. A per-request lookup (`proxy_pass` with a variable)
+  passed 6 of 6 but dropped the keepalive pool: k6 smoke p95 went from about
+  200 to 280 ms to 204 to 969 ms (median about 390) on the local VM, one run
+  over the 800 ms limit. The pool was kept (user's choice). Deploys and
+  restarts, which replace containers cleanly, are not affected.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

@@ -192,13 +192,21 @@ services:
     # Unprivileged build: runs as uid 101 on port 8080, so it needs no Linux
     # capabilities. The stock image's root master had to chown its cache dir
     # at start, which failed under cap_drop ALL and left nginx crash-looping.
-    image: nginxinc/nginx-unprivileged:1.27-alpine
+    # Built from infra/docker/nginx/Dockerfile (pinned nginxinc/nginx-
+    # unprivileged plus security fixes) so the image scan covers the edge.
+    build:
+      context: ../..
+      dockerfile: infra/docker/nginx/Dockerfile
+    image: securedox/edge:local
     restart: unless-stopped
     environment:
       NGINX_API_RATE: ${NGINX_API_RATE:-10r/s}
       NGINX_API_BURST: ${NGINX_API_BURST:-30}
+      # The entrypoint writes the container's DNS servers into
+      # NGINX_LOCAL_RESOLVERS, which the template's `resolver` line uses.
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
       # envsubst touches only these, never nginx's own $variables.
-      NGINX_ENVSUBST_FILTER: "^NGINX_API_"
+      NGINX_ENVSUBST_FILTER: "^NGINX_(API_|LOCAL_RESOLVERS)"
     ports:
       - "8080:8080"
     volumes:

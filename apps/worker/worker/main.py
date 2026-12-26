@@ -53,6 +53,7 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 from redis.exceptions import WatchError
+from sqlalchemy import text
 
 from app.core.logging import (
     configure_logging,
@@ -66,7 +67,7 @@ from app.core.logging import (
     status_ctx,
     tenant_id_ctx,
 )
-from app.db.session import dispose_engine, get_sessionmaker
+from app.db.session import dispose_engine, get_sessionmaker, set_application_name
 from app.services import outbox
 from app.services.queue import RedisQueue, connect_redis
 from app.services.storage import build_storage
@@ -121,10 +122,13 @@ class Worker:
             rules=RuleRunner(confidence_threshold=settings.ocr_confidence_threshold),
         )
         self._stopping = asyncio.Event()
-        self._sessionmaker = get_sessionmaker()
         #: Unique per process start, so a restarted worker never adopts the
         #: processing list of the instance it replaced; it reaps it instead.
         self.consumer_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        # Before the engine exists: every session of this process carries the
+        # consumer id, so whoever reaps this consumer can end its sessions.
+        set_application_name(settings.db_application_name(self.consumer_id))
+        self._sessionmaker = get_sessionmaker()
         self._processing = settings.processing_queue(self.consumer_id)
         #: Monotonic time of the next stuck-document query; 0 runs it at once.
         self._next_stuck_check = 0.0
@@ -200,12 +204,51 @@ class Worker:
                 continue
             if await self._redis.exists(self._settings.heartbeat_key(consumer_id)):
                 continue
+            # First, so the jobs we requeue are not blocked by its row locks.
+            await self._end_db_sessions(consumer_id)
             moved = await self._requeue_all(self._settings.processing_queue(consumer_id))
             await self._redis.srem(self._settings.consumers_key, consumer_id)
             if moved:
                 logger.warning("dead_consumer_jobs_recovered", consumer=consumer_id, count=moved)
             recovered += moved
         return recovered
+
+    async def _end_db_sessions(self, consumer_id: str) -> int:
+        """End a dead consumer's Postgres sessions, releasing its row locks.
+
+        idle_in_transaction_session_timeout ends a session idle in a
+        transaction, but not one the client left halfway through the extended
+        protocol (messages sent, no Sync): that session stays "active" waiting
+        for the client, and behind a proxy that is still connected it holds its
+        locks until the proxy drops the connection (measured: still held after
+        30 s; the partition scenario dead-lettered a document over it). Same
+        database role, so no extra privilege is needed. Never raises: if the
+        database is unreachable, the jobs are requeued anyway and the lock
+        timeouts make their retries wait.
+        """
+        try:
+            async with self._sessionmaker() as session:
+                result = await session.execute(
+                    text(
+                        "select count(*) from ("
+                        " select pg_terminate_backend(pid) as ended from pg_stat_activity"
+                        " where application_name = :name and pid <> pg_backend_pid()"
+                        ") terminated where ended"
+                    ),
+                    {"name": self._settings.db_application_name(consumer_id)},
+                )
+                ended = int(result.scalar_one())
+                await session.commit()
+        except Exception as exc:
+            logger.warning(
+                "dead_consumer_sessions_end_failed",
+                consumer=consumer_id,
+                error_type=type(exc).__name__,
+            )
+            return 0
+        if ended:
+            logger.warning("dead_consumer_sessions_ended", consumer=consumer_id, count=ended)
+        return ended
 
     async def _requeue_all(self, processing: str) -> int:
         """Move every job in `processing` to the head of the intake queue."""

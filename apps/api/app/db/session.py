@@ -29,6 +29,23 @@ AfterCommitCallback = Callable[[], Awaitable[None]]
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+#: Overrides `service_name` as this process's Postgres application_name.
+_application_name: str | None = None
+
+#: Postgres truncates application_name to 63 bytes (NAMEDATALEN - 1).
+APPLICATION_NAME_MAX = 63
+
+
+def set_application_name(name: str) -> None:
+    """Name this process's database sessions in pg_stat_activity.
+
+    The worker passes its consumer id, so a worker that reaps a dead consumer
+    can find and end that consumer's sessions. Takes effect only if called
+    before the engine is created; the engine keeps the name it was built with.
+    """
+    global _application_name
+    if _engine is None:
+        _application_name = name[:APPLICATION_NAME_MAX]
 
 
 def get_engine() -> AsyncEngine:
@@ -36,7 +53,7 @@ def get_engine() -> AsyncEngine:
     if _engine is None:
         settings = get_settings()
         server_settings = {
-            "application_name": settings.service_name,
+            "application_name": _application_name or settings.service_name,
             "statement_timeout": str(settings.db_statement_timeout_ms),
         }
         if settings.db_idle_in_transaction_timeout_ms > 0:

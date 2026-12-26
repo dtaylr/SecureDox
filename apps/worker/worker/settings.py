@@ -111,6 +111,11 @@ class WorkerSettings(BaseSettings):
     def heartbeat_key(self, consumer_id: str) -> str:
         return f"{self.queue_name}:heartbeat:{consumer_id}"
 
+    @staticmethod
+    def db_application_name(consumer_id: str) -> str:
+        """Postgres application_name of one consumer's sessions (63-byte cap)."""
+        return f"securedox-worker:{consumer_id}"[:63]
+
 
 @lru_cache
 def get_worker_settings() -> WorkerSettings:

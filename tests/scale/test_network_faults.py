@@ -8,11 +8,16 @@ while it lasts, removes it, and checks that nothing accepted was lost.
 
 from __future__ import annotations
 
+import contextlib
 import time
+import uuid
 from statistics import median
+
+import psycopg
 
 from tests.helpers.api_client import ApiClient
 from tests.helpers.correlation import correlation_id
+from tests.helpers.db_client import _database_url
 from tests.helpers.document_factory import document_fixture
 from tests.helpers.retry import wait_until
 from tests.scale import topology
@@ -125,3 +130,72 @@ def test_partitioned_worker_has_its_jobs_reaped_by_the_other(lb: ApiClient) -> N
     registered = topology.redis_cli("SMEMBERS", f"{topology.QUEUE_NAME}:consumers").split()
     assert len(registered) == 2, f"registered consumers after the heal: {registered}"
     assert len(topology.containers("worker")) == 2
+
+
+def _lock_is_free(document_id: str) -> bool:
+    with psycopg.connect(_database_url(), autocommit=True) as probe:
+        try:
+            with probe.transaction():
+                probe.execute("set local lock_timeout = '200ms'")
+                probe.execute("select 1 from documents where id = %s for update", (document_id,))
+        except psycopg.errors.LockNotAvailable:
+            return False
+    return True
+
+
+def _backend_state(pid: int) -> str | None:
+    """pg_stat_activity state of one backend, or None once it is gone."""
+    with psycopg.connect(_database_url(), autocommit=True) as probe:
+        row = probe.execute("select state from pg_stat_activity where pid = %s", (pid,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def test_a_dead_consumers_stuck_session_is_ended_when_it_is_reaped() -> None:
+    """A consumer that vanished mid-protocol must not keep its row locks.
+
+    The session below locks a document, then sends a query with no Sync, as
+    a worker cut off halfway through asyncpg's extended protocol would leave
+    it. Postgres shows it "active", waiting for the client, so neither
+    idle_in_transaction_session_timeout nor statement_timeout ends it, and
+    behind a proxy that stays connected nothing else does. The consumer has
+    no heartbeat: the next maintenance pass of a live worker reaps it and
+    must end the session, which releases the lock.
+    """
+    consumer = f"scale-dead-{uuid.uuid4().hex[:8]}"
+    holder = psycopg.connect(
+        _database_url(),
+        application_name=f"securedox-worker:{consumer}",
+        options="-c idle_in_transaction_session_timeout=15000 -c statement_timeout=5000",
+    )
+    try:
+        row = holder.execute(
+            "select id from documents order by created_at desc limit 1 for update"
+        ).fetchone()
+        assert row is not None
+        document_id = str(row[0])
+        holder_pid = holder.info.backend_pid
+        connection = holder.pgconn
+        connection.enter_pipeline_mode()
+        connection.send_query_params(b"select 1", None)
+        connection.send_flush_request()
+        while connection.flush() != 0:
+            pass
+        state = _backend_state(holder_pid)
+        assert state == "active", f"setup: holder should be mid-protocol, was {state!r}"
+        assert not _lock_is_free(document_id)
+
+        topology.redis_cli("SADD", f"{topology.QUEUE_NAME}:consumers", consumer)
+        wait_until(
+            lambda: _lock_is_free(document_id),
+            lambda free: free,
+            timeout_seconds=20,
+            interval_seconds=0.5,
+            description="the reaper to end the dead consumer's session",
+        )
+        assert _backend_state(holder_pid) is None, "the dead consumer's session must be ended"
+        consumers = topology.redis_cli("SMEMBERS", f"{topology.QUEUE_NAME}:consumers").split()
+        assert consumer not in consumers
+    finally:
+        topology.redis_cli("SREM", f"{topology.QUEUE_NAME}:consumers", consumer)
+        with contextlib.suppress(psycopg.Error):
+            holder.close()

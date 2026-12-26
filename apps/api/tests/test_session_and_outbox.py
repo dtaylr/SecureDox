@@ -196,6 +196,21 @@ def _server_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> di
     return dict(connect_args["server_settings"])
 
 
+def test_a_process_can_name_its_db_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker names its sessions after its consumer id, so a survivor
+    can end them when it reaps that consumer."""
+    monkeypatch.setattr(session_module, "_engine", None)
+    monkeypatch.setattr(session_module, "_application_name", None)
+    session_module.set_application_name("securedox-worker:host-1-abc")
+    assert _server_settings(monkeypatch)["application_name"] == "securedox-worker:host-1-abc"
+
+
+def test_sessions_default_to_the_service_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_module, "_application_name", None)
+    server = _server_settings(monkeypatch, service_name="securedox-api")
+    assert server["application_name"] == "securedox-api"
+
+
 def test_the_pool_reuses_warm_connections_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """LIFO: light traffic stays on warm connections instead of rotating
     through the whole pool and reconnecting each one as it ages out."""

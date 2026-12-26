@@ -414,6 +414,7 @@ areas:
           - test_database_latency_slows_uploads_but_never_fails_them
           - test_redis_connection_resets_lose_no_upload
           - test_partitioned_worker_has_its_jobs_reaped_by_the_other
+          - test_a_dead_consumers_stuck_session_is_ended_when_it_is_reaped
           - test_documents_list_reads_only_the_page
           - test_documents_list_filtered_by_status_uses_the_status_index
           - test_duplicate_lookup_uses_the_unique_index

@@ -385,6 +385,22 @@ Added on 2026-12-23, after Phase 0 measured each gap:
   - The survivor drops a reaped worker from the consumer registry, and the
     returning worker never rejoined. A later crash of that worker would have
     stranded its jobs. Each heartbeat now re-adds the worker.
+  - Found on 2026-12-25 (1 partition run in 7): a session the cut-off worker
+    left halfway through the extended protocol (query sent, no Sync) is
+    "active" to Postgres, waiting for the client, so neither the
+    idle-in-transaction timeout nor `statement_timeout` ends it. Behind a
+    proxy that stays connected (Toxiproxy here, PgBouncer or a cloud proxy in
+    production) its row lock outlived the idle sessions by about 85 s; the
+    survivor used up 5 attempts and dead-lettered 1 document of 150, which
+    finished late after the heal. Reproduced on demand: such a session held
+    its lock past 30 s while an idle one was ended at 15 s. Each worker now
+    sets its Postgres `application_name` to `securedox-worker:<consumer id>`,
+    and reaping a dead consumer first ends its sessions with
+    `pg_terminate_backend` (same role, no extra privilege), then requeues its
+    jobs. Pinned by unit tests and by
+    `test_a_dead_consumers_stuck_session_is_ended_when_it_is_reaped`, which
+    builds that session against the real stack (lock freed in about 3 s;
+    20 s timeout when the reaper cannot match it).
 
 ### Scale profile
 
@@ -410,14 +426,14 @@ The full suite also runs nightly in `.github/workflows/scale-nightly.yml`
 That workflow is not a required check: a red run starts an investigation, it
 does not block a merge.
 
-| File                     | What it checks                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `test_edge.py`           | nginx answers 429 with `Retry-After` and counts each one; edge metrics stay internal |
-| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                  |
-| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once   |
-| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object               |
-| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned             |
-| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows  |
+| File                     | What it checks                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `test_edge.py`           | nginx answers 429 with `Retry-After` and counts each one; edge metrics stay internal                          |
+| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                                           |
+| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once                            |
+| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object                                        |
+| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned, a dead worker's stuck session ended |
+| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows                           |
 
 Measured on a 2-CPU, 2 GB local Docker VM on 2026-12-23:
 
@@ -541,20 +557,6 @@ Settings > Code security.
   Desktop more CPUs, or run it in staging, before quoting a local figure.
 - `scale_resilience` is P2: a failing scale run warns and never blocks.
   Promote it to P1 once the nightly run has a green record in CI.
-- Open, found 2026-12-25: a dead worker can leave a row lock behind. The
-  partition scenario failed 1 run in 7 (pass record before that: 6 of 6).
-  Postgres ended the cut-off worker's idle sessions at 15 s, but the
-  document's row lock stayed held for about 85 s more. The surviving worker
-  hit the 5 s statement timeout on all 5 attempts and dead-lettered 1
-  document of 150. It was late, not lost: it reached VALIDATED after the
-  network healed, and dead-letter triage then dropped the stale entry. The holder was not caught; the likely cause is a session
-  of the dead worker left mid-message behind the proxy, which no Postgres
-  timeout covers. Proposed fix: workers set `application_name` to their
-  consumer id, and reaping a dead consumer also ends its sessions with
-  `pg_terminate_backend`. Prove it first with a reproduction that cuts a
-  message in half (a Toxiproxy `slicer` or `limit_data` toxic). Until then,
-  `python -m worker.recovery --dead-letter --apply` replays such a document
-  if it is still unfinished, or drops the entry if it finished.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

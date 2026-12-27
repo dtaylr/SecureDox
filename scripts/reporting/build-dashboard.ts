@@ -5,6 +5,9 @@
 //     --out reports/dashboard     output folder
 //     --title "merge gate"        heading (optional)
 //     --run-url <https url>       link back to the workflow run (optional)
+//     --link "Label=https://..."  a Playwright report hosted elsewhere, once per
+//                                 report. An empty url is skipped. With any
+//                                 --link, no report is copied
 //
 // Writes, in the output folder:
 //   index.html     self-contained page (no network requests): headline numbers,
@@ -27,7 +30,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export type Case = {
@@ -44,6 +47,7 @@ export type Suite = {
   flaky: number;
   seconds: number;
 };
+export type Link = { label: string; href: string };
 type Tile = { label: string; value: string; note: string };
 type AreaRow = { name: string; tier: string; status: string; result: string };
 export type Dashboard = {
@@ -160,7 +164,9 @@ export function collect(root: string): Dashboard {
         const prefix = file.replace(/-?playwright-results\.json$/, "");
         const report = readJson(path);
         if (report)
-          cases.push(...playwrightCases(report, `${prefix || "e2e"} (browser)`));
+          cases.push(
+            ...playwrightCases(report, `${prefix || "e2e"} (browser)`),
+          );
       }
     }
   }
@@ -185,7 +191,9 @@ export function collect(root: string): Dashboard {
   const tiles: Tile[] = [
     {
       label: "Tests run",
-      value: cases.length ? String(cases.length - count(cases, "skipped")) : "not run",
+      value: cases.length
+        ? String(cases.length - count(cases, "skipped"))
+        : "not run",
       note: `${count(cases, "skipped")} skipped`,
     },
     {
@@ -266,7 +274,9 @@ const areaMark = (area: AreaRow) =>
   ({ pass: "🟢 pass", block: "🔴 blocks", warn: "🟠 warning" })[area.result] ??
   "⚪ not judged";
 
-function bars(rows: { label: string; seconds: number; note: string }[]): string {
+function bars(
+  rows: { label: string; seconds: number; note: string }[],
+): string {
   const longest = Math.max(...rows.map((row) => row.seconds), 0.001);
   return rows
     .map((row) => {
@@ -294,7 +304,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 12px
 
 export function renderHtml(
   data: Dashboard,
-  options: { title: string; runUrl: string | null; playwright: string[] },
+  options: { title: string; runUrl: string | null; playwright: Link[] },
 ): string {
   const section = (heading: string, body: string) =>
     `<section><h2>${heading}</h2>\n${body}\n</section>`;
@@ -323,8 +333,8 @@ export function renderHtml(
         "Browser test reports",
         `<p>Playwright's own report. The Speedboard tab charts test time; open a test for its step waterfall, and traces when it failed.</p><ul>${options.playwright
           .map(
-            (name) =>
-              `<li><a href="playwright/${encodeURIComponent(name)}/index.html#?speedboard">${escapeHtml(name)}</a></li>`,
+            (link) =>
+              `<li><a href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a></li>`,
           )
           .join("")}</ul>`,
       ),
@@ -425,14 +435,15 @@ export function build(options: {
   out: string;
   title: string;
   runUrl: string | null;
+  links?: Link[];
 }): Dashboard {
   const data = collect(options.root);
   mkdirSync(options.out, { recursive: true });
   const copies = join(options.out, "playwright");
   rmSync(copies, { recursive: true, force: true });
-  const playwright: string[] = [];
+  const playwright = options.links ?? [];
   const reports = join(options.root, "tests/reports");
-  if (existsSync(reports)) {
+  if (!options.links && existsSync(reports)) {
     for (const name of readdirSync(reports).sort()) {
       if (
         !name.endsWith("playwright-html") ||
@@ -440,7 +451,10 @@ export function build(options: {
       )
         continue;
       cpSync(join(reports, name), join(copies, name), { recursive: true });
-      playwright.push(basename(name));
+      playwright.push({
+        label: name,
+        href: `playwright/${encodeURIComponent(name)}/index.html#?speedboard`,
+      });
     }
   }
   writeFileSync(
@@ -454,17 +468,29 @@ export function build(options: {
   return data;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const argument = (name: string) => {
     const index = process.argv.indexOf(`--${name}`);
     return index > 0 ? (process.argv[index + 1] ?? null) : null;
   };
+  const linkArguments = process.argv.filter(
+    (_, index) => process.argv[index - 1] === "--link",
+  );
+  const links = linkArguments.flatMap((text) => {
+    const at = text.indexOf("=");
+    const href = text.slice(at + 1);
+    return /^https:\/\//.test(href) ? [{ label: text.slice(0, at), href }] : [];
+  });
   const out = argument("out") ?? "reports/dashboard";
   const data = build({
     root: argument("root") ?? ".",
     out,
     title: argument("title") ?? "Test run dashboard",
     runUrl: argument("run-url"),
+    links: linkArguments.length > 0 ? links : undefined,
   });
   console.log(
     `${join(out, "index.html")}: ${data.suites.length} suite(s), ${data.unreadable.length} unreadable report(s)`,

@@ -1,5 +1,6 @@
 // node --experimental-strip-types --test tests/reporting/build-dashboard.test.ts
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -129,6 +130,25 @@ test("a failing suite is marked, and Playwright reports are copied and linked", 
     readFileSync(join(root, "out/summary.md"), "utf8"),
     /```mermaid\nxychart-beta horizontal/,
   );
+});
+
+test("reports hosted elsewhere are linked and not copied; an empty url is skipped", () => {
+  put("tests/reports/playwright-html/index.html", "report");
+  execFileSync(process.execPath, [
+    "--no-warnings",
+    "--experimental-strip-types",
+    "scripts/reporting/build-dashboard.ts",
+    ...["--root", root, "--out", join(root, "out")],
+    ...[
+      "--link",
+      "End-to-end=https://example.test/a?b=1",
+      "--link",
+      "Security=",
+    ],
+  ]);
+  assert.match(page(), /<a href="https:\/\/example\.test\/a\?b=1">End-to-end</);
+  assert.ok(!page().includes("Security"));
+  assert.ok(!existsSync(join(root, "out/playwright")));
 });
 
 test("areas a change does not touch are left out", () => {

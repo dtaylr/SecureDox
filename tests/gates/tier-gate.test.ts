@@ -824,7 +824,8 @@ describe("real policy", () => {
       ),
     );
     for (const report of named) {
-      if (STACKLESS_REPORTS.has(report)) continue;
+      // The scale profile is nightly only; the next test covers it.
+      if (STACKLESS_REPORTS.has(report) || SCALE_REPORTS.has(report)) continue;
       assert.ok(
         suites.has(report) || steps.has(report),
         `no suite in merge-gate.yml writes ${report}`,
@@ -835,6 +836,61 @@ describe("real policy", () => {
         named.has(report),
         `merge-gate.yml selects ${report}, but no area reads it`,
       );
+  });
+
+  describe("the slow P2 suites stay off pull requests but still run", () => {
+    const workflow = (file: string) =>
+      readFileSync(join(".github/workflows", file), "utf8");
+    // Whole-suite calls only: the script name at the end of a line.
+    const FULL_CHAOS = /\.\/tests\/chaos\/run-scenarios\.sh$/m;
+
+    test("the scale profile runs nightly, never on a pull request", () => {
+      const nightly = workflow("scale-nightly.yml");
+      assert.match(nightly, /^\s+- cron: /m);
+      assert.match(nightly, /\.\/tests\/scale\/run-scale\.sh$/m);
+      assert.ok(!workflow("merge-gate.yml").includes("run-scale.sh"));
+    });
+
+    test("every chaos scenario runs on main; a pull request runs only scenarios the policy names", () => {
+      assert.match(workflow("release-gates.yml"), FULL_CHAOS);
+      const mergeGate = workflow("merge-gate.yml");
+      assert.doesNotMatch(mergeGate, FULL_CHAOS);
+      const selected =
+        /run-scenarios\.sh -k "([^"]+)"/.exec(mergeGate)?.[1]?.split(" or ") ??
+        [];
+      assert.ok(selected.length > 0, "no critical scenario is selected");
+      // A renamed scenario would silently select nothing.
+      const chaos = real.areas.find((area) => area.name === "extended_chaos");
+      const known = (chaos?.evidence ?? []).flatMap((evidence) =>
+        evidence.kind === "junit" ? evidence.tests : [],
+      );
+      for (const name of selected)
+        assert.ok(
+          known.includes(name),
+          `${name} is not extended_chaos evidence`,
+        );
+    });
+
+    test("neither the chaos job nor the dashboard can block a merge", () => {
+      const jobs = (
+        parse(workflow("merge-gate.yml")) as {
+          jobs: Record<
+            string,
+            {
+              needs?: string | string[];
+              steps: { name?: string; if?: string }[];
+            }
+          >;
+        }
+      ).jobs;
+      const failClosed = (jobs.gate?.steps ?? []).filter((step) =>
+        step.name?.startsWith("Fail closed"),
+      );
+      assert.ok(failClosed.length > 0);
+      for (const step of failClosed)
+        assert.ok(!step.if?.includes("needs.chaos"), step.name);
+      assert.ok(!jobs.gate?.needs?.includes("dashboard"));
+    });
   });
 
   test("a runbook-only change applies nothing and needs no stack", () => {

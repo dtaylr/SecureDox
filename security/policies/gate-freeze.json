@@ -2,12 +2,12 @@
   "version": 1,
   "files": {
     ".github/rulesets/main.json": "c5ce358907956f6f5dff7e9e13fcc32fdf1d380749532e30d19161488d3f7d56",
-    ".github/workflows/merge-gate.yml": "8fbca58b7010379d64620d011a441b3a0cf55c85a3ddb72f0614e8fd209bb3ec",
+    ".github/workflows/merge-gate.yml": "a98c3b30e03a4cf04cbb37d65468178cc06b5b34007cc4ef1917cd253af54605",
     ".github/workflows/platform-iac.yml": "b1c099f6ebb8b0dc486ef43dcc88106745f7f90f3c06fc7d35ac67c3ee5e8109",
     ".github/workflows/qip-advisory.yml": "b91be3bb258b708f2e9ec89355249f80c9080933006287c45f84beff209f13ca",
     ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
-    ".github/workflows/release-gates.yml": "1216efdde6f7f782900042d21035a45a3e683520d6d2fa088d2c489ef9f491c8",
-    ".github/workflows/scale-nightly.yml": "c1aadb5a6b417364ea508534dac6df0dd0e3d780f13036111152acf1a5b57f79",
+    ".github/workflows/release-gates.yml": "cfcfc3de0e72b96b2b65aa7e1388d21c8ad86753f6bee66d5e263efe0a6297d3",
+    ".github/workflows/scale-nightly.yml": "85ccc64707fcbccb6c4d802589073eff7ecd380e0bcfd86799e1b5d85fbbf5c9",
     ".github/workflows/security-gates.yml": "74ad1ab9390ae0bba08badbc2e1accd10a6669273baec552e87ca7d05b546b51",
     ".pre-commit-config.yaml": "cd0caaede9c74202652210811527cf31d614b3fce86f77ff9061470c91037a3f",
     "Makefile": "0342f55d8715236cfdab4eb6ceccf648721460294ee582f3d7eb56c51e821666",
@@ -43,7 +43,7 @@
     "tests/chaos/run-scenarios.sh": "619dea6711ab0e8af46f0984ab1e4fc91644b12f3cb6a77e0c6201b2e20af26f",
     "tests/gates/freeze.test.ts": "0445a9c3e7300fe5636a13a11dc7b2ae0a18b6f394e71c9f3baa50875156e7e2",
     "tests/gates/release-readiness.test.ts": "d1319adef61c7176d23e8a1849c37717e4c029b5c1efbb4897a629597dd0d153",
-    "tests/gates/tier-gate.test.ts": "8bc095ab5eb88f0e5500f8381a44e01c6b21dc4b0a23d42b5cb6e7a68b26e502",
+    "tests/gates/tier-gate.test.ts": "f38d4ec888c45da2c370a4486b85c56838fe729d5074748484f47c8507047d33",
     "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
   },
   "snapshot": {
@@ -283,9 +283,11 @@
     "workflow_jobs": {
       ".github/workflows/merge-gate.yml": [
         "merge gate",
+        "merge gate chaos (critical scenarios)",
         "merge gate evidence",
         "merge gate plan",
-        "merge gate unit tests"
+        "merge gate unit tests",
+        "run dashboard (advisory)"
       ],
       ".github/workflows/platform-iac.yml": ["platform and iac checks"],
       ".github/workflows/qip-advisory.yml": [
@@ -293,10 +295,14 @@
       ],
       ".github/workflows/quality-checks.yml": ["lint and typecheck"],
       ".github/workflows/release-gates.yml": [
+        "release dashboard (advisory)",
         "release readiness",
         "release readiness (advisory)"
       ],
-      ".github/workflows/scale-nightly.yml": ["scale suite"],
+      ".github/workflows/scale-nightly.yml": [
+        "scale dashboard (advisory)",
+        "scale suite"
+      ],
       ".github/workflows/security-gates.yml": [
         "container image scan",
         "release security policy",

@@ -261,3 +261,24 @@ jobs:
             tests/reports/
             security/sbom/
           if-no-files-found: warn
+
+  # Display only: it runs after the release decision and cannot change it.
+  dashboard:
+    name: release dashboard (advisory)
+    needs: release-readiness
+    if: ${{ !cancelled() && needs.release-readiness.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Download release evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: release-readiness
+          path: .
+
+      - uses: ./.github/actions/run-dashboard
+        with:
+          title: Release dashboard
+          file: release-dashboard.html

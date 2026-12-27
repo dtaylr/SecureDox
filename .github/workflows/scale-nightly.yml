@@ -103,3 +103,24 @@ jobs:
             reports/capacity/
           if-no-files-found: warn
           retention-days: 30
+
+  # Display only: one page over the scale evidence, linked from the summary.
+  dashboard:
+    name: scale dashboard (advisory)
+    needs: scale
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Download scale evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: scale-evidence
+          path: reports
+
+      - uses: ./.github/actions/run-dashboard
+        with:
+          title: Nightly scale dashboard
+          file: scale-dashboard.html

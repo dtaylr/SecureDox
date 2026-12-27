@@ -1,0 +1,91 @@
+name: Run dashboard
+description: >
+  Build one page from the reports in reports/ and tests/reports/, upload it and
+  the Playwright reports as single files that open in the browser, and put the
+  headline, a chart and the links in the job summary. Display only.
+
+# Artifact links need a GitHub sign-in and follow the repository's visibility:
+# in a private repository only people with access can open them.
+
+inputs:
+  title:
+    description: Heading of the page and of the summary section
+    required: true
+  file:
+    description: File name of the page, which is also its artifact name
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: "24"
+
+    # An unzipped artifact is one file named after itself, so each Playwright
+    # report gets its own name. Traces and screenshots of failed tests are
+    # separate files: they are only in the zipped evidence artifact.
+    - name: Name the Playwright reports
+      shell: bash
+      run: |
+        mkdir -p dashboard
+        for pair in playwright-html:playwright-e2e security-playwright-html:playwright-security; do
+          source="tests/reports/${pair%%:*}/index.html"
+          if [ -s "$source" ]; then cp "$source" "dashboard/${pair##*:}.html"; fi
+        done
+
+    - name: Upload e2e Playwright report
+      id: e2e
+      if: hashFiles('dashboard/playwright-e2e.html') != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        path: dashboard/playwright-e2e.html
+        archive: false
+        overwrite: true
+        retention-days: 30
+
+    - name: Upload security Playwright report
+      id: security
+      if: hashFiles('dashboard/playwright-security.html') != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        path: dashboard/playwright-security.html
+        archive: false
+        overwrite: true
+        retention-days: 30
+
+    - name: Build the page
+      shell: bash
+      env:
+        TITLE: ${{ inputs.title }}
+        FILE: ${{ inputs.file }}
+        E2E_URL: ${{ steps.e2e.outputs.artifact-url }}
+        SECURITY_URL: ${{ steps.security.outputs.artifact-url }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        node --experimental-strip-types scripts/reporting/build-dashboard.ts \
+          --out dashboard/page --title "$TITLE" --run-url "$RUN_URL" \
+          --link "End-to-end tests=${E2E_URL}" \
+          --link "Security tests=${SECURITY_URL}"
+        cp dashboard/page/index.html "dashboard/${FILE}"
+
+    - name: Upload the page
+      id: page
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        path: dashboard/${{ inputs.file }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 30
+
+    - name: Add the summary
+      shell: bash
+      env:
+        PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+      run: |
+        {
+          cat dashboard/page/summary.md
+          echo
+          echo "**[Open the dashboard](${PAGE_URL})**"
+        } >> "$GITHUB_STEP_SUMMARY"

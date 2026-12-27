@@ -178,6 +178,23 @@ falls back to UTC and says so. The JSON keeps ISO UTC.
 
 Artifacts are listed at the bottom of a run's Summary page.
 
+### Run dashboard
+
+The merge gate, the release lane and the nightly scale run each end with a
+dashboard job (`.github/actions/run-dashboard`). It decides nothing. On the
+run's Summary page it adds the headline numbers, a chart of test time per
+suite, and a link that opens the full page in the browser: slowest tests,
+results per suite, risk areas, and links to the Playwright reports. Playwright's
+own charts are on its Speedboard tab (the stopwatch icon).
+
+- Links need a GitHub sign-in and expire after 30 days. They follow the
+  repository's visibility: anyone signed in can open them on a public
+  repository, only people with access on a private one.
+- Traces and screenshots of failed browser tests are only in the zipped
+  `merge-gate-evidence` artifact.
+- Locally: `node --experimental-strip-types scripts/reporting/build-dashboard.ts`
+  writes `reports/dashboard/index.html` from the reports you already have.
+
 The scorecard reads its thresholds from `release_thresholds` in
 `security/policies/risk-model.yml`. A `GATE_*` environment variable still
 overrides the file for one run.
@@ -225,7 +242,7 @@ the report nobody needed:
 | ------------------------- | ------------------------------------------------ |
 | docs only                 | none (the stack does not start)                  |
 | `tests/performance/k6/**` | the k6 smoke                                     |
-| `tests/chaos/**`          | the chaos scenarios                              |
+| `tests/chaos/**`          | the two critical chaos scenarios                 |
 | `tests/contract/**`       | the contract replay                              |
 | any runtime path          | every suite a P0 area reads, plus matching P1/P2 |
 
@@ -301,8 +318,11 @@ P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
 
 The scenarios stop, kill and recreate services, so they only run with
 `SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
-They run last in the merge gate's evidence job when a PR touches
-`extended_chaos`, and last in the release lane on `main`.
+All of them run last in the release lane, on every push to `main`. A PR that
+touches `extended_chaos` runs two of them, in a job of their own beside the
+evidence job, to keep the merge gate under 10 minutes: a worker killed with a
+job in flight, and Redis stopped during an upload. Those are the two faults
+that could lose a document.
 
 A scenario that exposes an unfixed bug is recorded under `known_gaps` in the
 catalogue as a strict xfail: it is not evidence, and it fails once the bug is
@@ -436,16 +456,19 @@ so the largest tenant holds about a quarter (54,246) and the smallest 1,354.
 `make test-scale` (`tests/scale/run-scale.sh`) then runs `tests/scale/`, and
 `make test-edge` runs the nginx checks against the base stack.
 
-The merge gate runs it too when a change needs it. The P2 area
+The merge gate runs only the edge checks. The P2 area
 `scale_resilience` covers the queue, the worker, auth tokens across replicas,
 the database session and schema, the compose files and nginx (decision 6 of
 the plan). When a change touches one of those, the planner sets
 `needs_scale=true` and selects `reports/junit-scale.xml` and
-`reports/junit-edge.xml`. The evidence job then runs the edge checks with the
-other suites, and switches to the scale profile last, with a 100,000-row seed.
-A web-only or docs-only change never pays for it.
+`reports/junit-edge.xml`. The evidence job runs the edge checks with the other
+suites. The scale suite itself does not run on pull requests, so there the
+area reads "missing", which P2 ignores. A scale problem therefore shows up in
+the next nightly run, not on the PR. To check a risky change before merging,
+start `scale-nightly` by hand on its branch (Actions > scale-nightly > Run
+workflow).
 
-The full suite also runs nightly in `.github/workflows/scale-nightly.yml`
+The full suite runs nightly in `.github/workflows/scale-nightly.yml`
 (06:17 UTC, or by hand), with the 200,000-row seed and the capacity search.
 That workflow is not a required check: a red run starts an investigation, it
 does not block a merge.
@@ -559,8 +582,8 @@ Settings > Code security.
   is a second maintainer.
 - `visual_regression` and `exploratory_edge_cases` (both P2) have no
   automated evidence yet. They report "missing", which P2 ignores.
-- `extended_chaos` (P2) runs only when a PR touches it, and in the release
-  lane. See "Chaos scenarios" below.
+- On a PR that touches `extended_chaos` (P2), only the two critical scenarios
+  run, so the area reads "missing" there. The release lane runs them all. See "Chaos scenarios" below.
 - `performance_regression` runs the k6 smoke profile (3 users, 20 s) on
   shared CI runners, so its p95 is noisier than a dedicated environment.
   The release lane runs the longer load profile (on `main` at 326dc1d:

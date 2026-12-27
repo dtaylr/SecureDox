@@ -11,6 +11,7 @@ import tempfile
 from collections import defaultdict, deque
 from pathlib import Path
 
+from .git import GitError, list_files, read_blobs
 from .models import DependencyEdge, DependencyGraph, EvidenceRecord, ImpactedComponent, TestInventory, TestMapping
 
 
@@ -24,16 +25,12 @@ SKIP_DIRS = {".git", ".venv", ".qip-venv", "node_modules", "dist", "build", ".py
 def _files(root: Path, revision: str | None = None):
     if revision:
         try:
-            names = subprocess.check_output(
-                ["git", "ls-tree", "-r", "--name-only", revision],
-                cwd=root, text=True, stderr=subprocess.PIPE,
-            ).splitlines()
-            for name in names:
+            for name in list_files(root, revision):
                 path = Path(name)
                 if path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx"}:
                     yield root / path
             return
-        except (subprocess.CalledProcessError, FileNotFoundError):
+        except GitError:
             return
     for current, dirs, names in os.walk(root):
         dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
@@ -70,14 +67,12 @@ def _resolve_import(source_path: str, target: str, modules: dict[str, str]) -> s
     return None
 
 
-def _read(path: Path, root: Path, revision: str | None) -> str:
+def _read_all(paths: list[Path], root: Path, revision: str | None) -> dict[Path, str]:
+    """Text of each file; a file that is missing or binary reads as empty."""
     if revision:
-        rel = path.relative_to(root).as_posix()
-        try:
-            return subprocess.check_output(["git", "show", f"{revision}:{rel}"], cwd=root, text=True, stderr=subprocess.PIPE)
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            return ""
-    return path.read_text(errors="ignore")
+        blobs = read_blobs(root, revision, [path.relative_to(root).as_posix() for path in paths])
+        return {path: blobs.get(path.relative_to(root).as_posix(), "") for path in paths}
+    return {path: path.read_text(errors="ignore") for path in paths}
 
 
 def dependencies(repo: str, changed: list[str], revision: str | None = None) -> DependencyGraph:
@@ -92,16 +87,17 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
     if ts_files:
         with tempfile.TemporaryDirectory(prefix='qip-ts-') as scratch:
             snapshot = Path(scratch)
+            sources = _read_all(ts_files, root, revision)
             for path in ts_files:
                 target = snapshot / path.relative_to(root)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(_read(path, root, revision))
-            for config in root.rglob('tsconfig.json'):
-                if any(part in SKIP_DIRS for part in config.relative_to(root).parts):
-                    continue
+                target.write_text(sources[path])
+            configs = [config for config in root.rglob('tsconfig.json') if not any(part in SKIP_DIRS for part in config.relative_to(root).parts)]
+            config_text = _read_all(configs, root, revision)
+            for config in configs:
                 target = snapshot / config.relative_to(root)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(_read(config, root, revision))
+                target.write_text(config_text[config])
             try:
                 compiler = root / 'node_modules' / 'typescript'
                 if not compiler.exists(): compiler = Path(__file__).resolve().parents[3] / 'node_modules' / 'typescript'
@@ -115,9 +111,11 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
         source, target = _module(source_path), _module(target_path)
         edges.append(DependencyEdge(source=source, target=target)); reverse[target].add(source)
     unresolved.extend(ts_result['unresolved'])
-    for path in (p for p in files if p.suffix == '.py'):
+    py_files = [p for p in files if p.suffix == '.py']
+    py_sources = _read_all(py_files, root, revision)
+    for path in py_files:
         rel = str(path.relative_to(root)).replace("\\", "/")
-        text = _read(path, root, revision)
+        text = py_sources[path]
         source = _module(rel)
         try:
             tree = ast.parse(text, filename=rel)
@@ -141,7 +139,7 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
     changed_modules = {_module(p) for p in changed if Path(p).suffix in {'.py', '.ts', '.tsx', '.js', '.jsx'} and _module(p) in modules}
     impacted = set(changed_modules)
     paths: list[list[str]] = []
-    queue = deque((node, [node]) for node in changed_modules)
+    queue = deque((node, [node]) for node in sorted(changed_modules))
     seen = set(changed_modules)
     while queue:
         node, path = queue.popleft()
@@ -161,16 +159,20 @@ def discover_tests(repo: str, graph: DependencyGraph, revision: str | None = Non
     identifiers: list[str] = []
     mappings: list[TestMapping] = []
     impacted = set(graph.impacted_components)
+    imports: dict[str, set[str]] = defaultdict(set)
+    for edge in graph.edges:
+        imports[edge.source].add(edge.target)
+    sources = _read_all(test_files, root, revision)
     for path in test_files:
         rel = str(path.relative_to(root)).replace("\\", "/")
-        text = _read(path, root, revision)
+        text = sources[path]
         names = re.findall(r"\bdef\s+(test\w*)\s*\(", text)
         names += re.findall(r"\b(?:it|test|describe)\s*\(\s*[\"']([^\"']+)[\"']", text)
         names = names or [path.stem]
+        test_module = _module(rel)
+        related = sorted(impacted & (imports[test_module] | {test_module}))
         for name in names:
             test_id = f"{rel}::{name}"; identifiers.append(test_id)
-            test_module = _module(rel)
-            related = [component for component in impacted if test_module == component or any(edge.source == test_module and edge.target == component for edge in graph.edges)]
             if related:
                 for component in related:
                     mappings.append(TestMapping(test_id=test_id, component=component, relationship="observed", evidence_ids=[f"test:{rel}"]))

@@ -5,14 +5,23 @@ const root = process.argv[2];
 const files = JSON.parse(fs.readFileSync(0, 'utf8'));
 const edges = [];
 const unresolved = [];
+// Parsing a tsconfig also lists every file it includes, so do it once per config.
+const optionsByConfig = new Map();
+function optionsFor(configPath) {
+  if (!optionsByConfig.has(configPath)) {
+    let options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler };
+    if (configPath) {
+      const config = ts.readConfigFile(configPath, ts.sys.readFile);
+      if (!config.error) options = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(configPath)).options;
+    }
+    optionsByConfig.set(configPath, options);
+  }
+  return optionsByConfig.get(configPath);
+}
 for (const rel of files) {
   const source = path.join(root, rel);
   const configPath = ts.findConfigFile(path.dirname(source), ts.sys.fileExists, 'tsconfig.json');
-  let options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler };
-  if (configPath) {
-    const config = ts.readConfigFile(configPath, ts.sys.readFile);
-    if (!config.error) options = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(configPath)).options;
-  }
+  const options = optionsFor(configPath);
   const content = fs.readFileSync(source, 'utf8');
   const ast = ts.createSourceFile(source, content, ts.ScriptTarget.Latest, true, rel.endsWith('x') ? ts.ScriptKind.TSX : rel.endsWith('.js') ? ts.ScriptKind.JS : ts.ScriptKind.TS);
   const specs = [];

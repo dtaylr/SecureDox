@@ -12,11 +12,51 @@ class GitError(RuntimeError):
 
 
 def _run(repo: Path, *args: str) -> str:
+    # Diffs can carry non-UTF-8 text, so undecodable bytes are replaced.
+    # quotepath=off keeps non-ASCII paths literal instead of "\\303\\251"-escaped.
     try:
-        return subprocess.check_output(["git", *args], cwd=repo, text=True, stderr=subprocess.PIPE).strip()
+        return subprocess.check_output(["git", "-c", "core.quotepath=off", *args], cwd=repo, encoding="utf-8", errors="replace", stderr=subprocess.PIPE).strip()
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         detail = getattr(exc, "stderr", "") or str(exc)
         raise GitError(detail) from exc
+
+
+def list_files(root: Path, revision: str, *paths: str) -> list[str]:
+    """Tracked paths at a revision, optionally limited to some path prefixes."""
+    return [name for name in _run(root, "ls-tree", "-r", "-z", "--name-only", revision, "--", *paths).split("\0") if name]
+
+
+def read_blobs(root: Path, revision: str, paths: list[str]) -> dict[str, str]:
+    """Text of many files at a revision, through one git process.
+
+    One `git show` per file costs a process each, which made repositories with
+    hundreds of files take minutes. Missing paths and binary files (a NUL
+    byte in the first 8000 bytes, git's own test) are left out of the result.
+    """
+    wanted = [path for path in dict.fromkeys(paths) if "\n" not in path]
+    if not wanted:
+        return {}
+    request = "".join(f"{revision}:{path}\n" for path in wanted).encode()
+    try:
+        out = subprocess.run(["git", "cat-file", "--batch"], cwd=root, input=request, capture_output=True, check=True).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return {}
+    blobs: dict[str, str] = {}
+    offset = 0
+    # Replies come in request order: "<id> <type> <size>\n<bytes>\n", or
+    # "<request> missing\n".
+    for path in wanted:
+        end = out.index(b"\n", offset)
+        header = out[offset:end].split(b" ")
+        offset = end + 1
+        if header[-1] in {b"missing", b"ambiguous"}:
+            continue
+        size = int(header[-1])
+        data = out[offset : offset + size]
+        offset += size + 1
+        if header[-2] == b"blob" and b"\0" not in data[:8000]:
+            blobs[path] = data.decode("utf-8", errors="replace")
+    return blobs
 
 
 def resolve(repo: str, base: str, head: str) -> tuple[str, str, str | None]:
@@ -33,11 +73,7 @@ def resolve(repo: str, base: str, head: str) -> tuple[str, str, str | None]:
     return base, actual_head, merge
 
 
-def _symbols(repo: Path, path: str, revision: str) -> list[ChangedSymbol]:
-    try:
-        source = _run(repo, "show", f"{revision}:{path}")
-    except GitError:
-        return []
+def _symbols(path: str, source: str) -> list[ChangedSymbol]:
     patterns = [
         (r"(?:def|async\s+def)\s+(\w+)", "function"),
         (r"(?:class|interface|type)\s+(\w+)", "type"),
@@ -63,6 +99,7 @@ def analyze(repo: str, base: str, head: str) -> ChangeSet:
     except GitError:
         pass
     files: list[ChangedFile] = []
+    sources = read_blobs(root, head, [line.split("\t")[-1] for line in raw.splitlines()])
     for line in raw.splitlines():
         parts = line.split("\t")
         status = parts[0]
@@ -73,7 +110,7 @@ def analyze(repo: str, base: str, head: str) -> ChangeSet:
             old, kind = None, {"A": ChangeKind.added, "M": ChangeKind.modified, "D": ChangeKind.deleted}.get(status[:1], ChangeKind.modified)
         additions, deletions = stats.get(path, (0, 0))
         classifications = classify(path)
-        files.append(ChangedFile(path=path, old_path=old, kind=kind, additions=additions, deletions=deletions, symbols=_symbols(root, path, head), classifications=classifications))
+        files.append(ChangedFile(path=path, old_path=old, kind=kind, additions=additions, deletions=deletions, symbols=_symbols(path, sources.get(path, "")), classifications=classifications))
     return ChangeSet(base=base, head=head, merge_base=merge, files=files, summary=f"{len(files)} changed file(s), {sum(f.additions for f in files)} additions, {sum(f.deletions for f in files)} deletions")
 
 

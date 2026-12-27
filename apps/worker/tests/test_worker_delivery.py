@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from worker_fakes import make_job
@@ -20,6 +20,7 @@ from worker import main as worker_main
 from worker.main import Worker
 from worker.ocr import OcrError
 from worker.processor import ProcessingOutcome
+from worker.settings import WorkerSettings
 
 MakeWorker = Callable[[], Awaitable[Worker]]
 
@@ -178,6 +179,80 @@ async def test_a_job_in_flight_survives_a_worker_crash(make_worker: MakeWorker) 
     assert await _list(replacement, replacement._processing) == []
 
 
+class _RecordingSession:
+    """Stands in for a database session: records each statement it runs."""
+
+    def __init__(self, on_execute: Callable[[str, dict[str, object]], Awaitable[int]]) -> None:
+        self._on_execute = on_execute
+
+    async def __aenter__(self) -> _RecordingSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def execute(self, statement: object, params: dict[str, object]) -> object:
+        ended = await self._on_execute(str(statement), params)
+        result = MagicMock()
+        result.scalar_one.return_value = ended
+        return result
+
+    async def commit(self) -> None:
+        return None
+
+
+async def test_reaping_ends_the_dead_consumers_db_sessions_before_requeueing(
+    make_worker: MakeWorker,
+) -> None:
+    # A cut-off worker's session can hold row locks that no Postgres timeout
+    # releases (left mid-protocol behind a live proxy). The survivor must end
+    # those sessions before it hands the jobs to anyone, or they block on them.
+    dead = await make_worker()
+    raw = await _enqueue(dead, make_job())
+    assert await dead._take() == raw
+    await dead._redis.delete(dead._settings.heartbeat_key(dead.consumer_id))
+    survivor = await make_worker()
+    calls: list[tuple[str, dict[str, object], list[str]]] = []
+
+    async def record(sql: str, params: dict[str, object]) -> int:
+        calls.append((sql, params, await _list(survivor, dead._processing)))
+        return 2
+
+    survivor._sessionmaker = lambda: _RecordingSession(record)  # type: ignore[assignment]
+
+    assert await survivor.reap_dead_consumers() == 1
+
+    assert len(calls) == 1
+    sql, params, still_processing = calls[0]
+    assert "pg_terminate_backend" in sql
+    assert params == {"name": f"securedox-worker:{dead.consumer_id}"}
+    assert still_processing == [raw], "sessions must be ended before the jobs move"
+    assert await _list(survivor, INTAKE) == [raw]
+
+
+async def test_reaping_still_requeues_when_the_database_is_down(make_worker: MakeWorker) -> None:
+    dead = await make_worker()
+    raw = await _enqueue(dead, make_job())
+    await dead._take()
+    await dead._redis.delete(dead._settings.heartbeat_key(dead.consumer_id))
+    survivor = await make_worker()
+
+    async def unreachable(sql: str, params: dict[str, object]) -> int:
+        raise ConnectionRefusedError("database down")
+
+    survivor._sessionmaker = lambda: _RecordingSession(unreachable)  # type: ignore[assignment]
+
+    assert await survivor.reap_dead_consumers() == 1
+    assert await _list(survivor, INTAKE) == [raw]
+
+
+def test_a_consumers_db_name_fits_postgres_application_name() -> None:
+    long_id = "pod-" + "x" * 80
+    name = WorkerSettings.db_application_name(long_id)
+    assert len(name) == 63
+    assert name.startswith("securedox-worker:pod-")
+
+
 async def test_a_live_workers_jobs_are_never_reaped(make_worker: MakeWorker) -> None:
     busy = await make_worker()
     raw = await _enqueue(busy, make_job())
@@ -187,6 +262,25 @@ async def test_a_live_workers_jobs_are_never_reaped(make_worker: MakeWorker) -> 
 
     assert await other.reap_dead_consumers() == 0
     assert await _list(busy, busy._processing) == [raw]
+
+
+async def test_a_reaped_worker_rejoins_on_its_next_heartbeat(make_worker: MakeWorker) -> None:
+    # A partition: the heartbeat lapses, another worker reaps this one and
+    # drops it from the registry, then the network comes back.
+    cut_off = await make_worker()
+    await cut_off._redis.delete(cut_off._settings.heartbeat_key(cut_off.consumer_id))
+    survivor = await make_worker()
+    await survivor.reap_dead_consumers()
+    assert cut_off.consumer_id not in await survivor._redis.smembers("unit:intake:consumers")
+
+    await cut_off.heartbeat()
+
+    # Registered again, so a later crash of this worker is still recovered.
+    assert cut_off.consumer_id in await survivor._redis.smembers("unit:intake:consumers")
+    raw = await _enqueue(cut_off, make_job())
+    assert await cut_off._take() == raw
+    await cut_off._redis.delete(cut_off._settings.heartbeat_key(cut_off.consumer_id))
+    assert await survivor.reap_dead_consumers() == 1
 
 
 async def test_a_retry_survives_a_worker_restart(make_worker: MakeWorker) -> None:

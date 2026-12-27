@@ -27,6 +27,15 @@ make seed
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3001
 
+The web container serves a production build (static files from unprivileged
+nginx), so a change under `apps/web` needs `make up` again to rebuild it. For
+hot reload while working on the UI, stop the web container (it holds port 3000) and run the dev server on the host:
+
+```bash
+docker compose -f infra/docker/docker-compose.yml --env-file .env stop web
+cd apps/web && npm install && npm run dev
+```
+
 ## Demo Login
 
 All demo users use the password `securedox-demo`.
@@ -192,7 +201,7 @@ make test-platform
 
 Key paths:
 
-- Nginx: `infra/docker/nginx.conf`
+- Nginx: `infra/docker/nginx/default.conf.template`
 - Terraform: `infra/terraform`
 - Ansible: `infra/ansible`
 - Minikube: `infra/k8s/minikube`

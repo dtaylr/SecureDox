@@ -29,6 +29,7 @@ REQUIRED_DASHBOARDS = {
 
 REQUIRED_RUNBOOKS = {
     "docs/sre-runbooks/document-processing-latency.md",
+    "docs/sre-runbooks/edge-rate-limiting.md",
     "docs/sre-runbooks/ocr-failure-spike.md",
     "docs/sre-runbooks/release-gate-failure.md",
     "docs/sre-runbooks/security/idor-attempts-spike.md",
@@ -128,8 +129,10 @@ def test_every_failure_injection_scenario_is_automated_and_gated() -> None:
         path.read_text() for path in sorted((ROOT / "tests/chaos").glob("test_*.py"))
     )
     risk_model = (ROOT / "security/policies/risk-model.yml").read_text()
-    # extended_chaos is the last area in the file.
-    evidence = risk_model.split("\n  extended_chaos:\n", 1)[1]
+    # Take the extended_chaos block only: it ends at the next area header, so
+    # areas added after it (scale_resilience) are not read as chaos evidence.
+    after = risk_model.split("\n  extended_chaos:\n", 1)[1]
+    evidence = re.split(r"\n  \w+:\n", after, maxsplit=1)[0]
     gated = set(re.findall(r"^\s+- (test_\w+)$", evidence, re.M))
 
     listed: set[str] = set()

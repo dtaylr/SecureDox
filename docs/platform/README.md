@@ -6,7 +6,7 @@ run a cluster.
 ## What To Review
 
 - Docker Compose hardening: `infra/docker/docker-compose.yml`
-- Nginx load balancer: `infra/docker/nginx.conf`
+- Nginx load balancer: `infra/docker/nginx/default.conf.template`
 - Terraform module and envs: `infra/terraform`
 - Ansible playbooks: `infra/ansible`
 - Minikube manifests: `infra/k8s/minikube`
@@ -17,5 +17,5 @@ run a cluster.
 
 ```bash
 make test-platform
-node --experimental-strip-types scripts/agents/impacted-tests.ts --file infra/docker/nginx.conf
+node --experimental-strip-types scripts/agents/impacted-tests.ts --file infra/docker/nginx/default.conf.template
 ```

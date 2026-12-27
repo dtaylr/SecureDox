@@ -170,3 +170,89 @@ async def test_publish_one_skips_messages_already_sent(session: MagicMock) -> No
 
     assert await outbox.publish_one(session, queue, message.id) is False
     assert queue.published == []
+
+
+def _engine_kwargs(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> dict[str, object]:
+    """The keyword arguments get_engine() passes to create_async_engine."""
+    from app.core.config import Settings
+
+    captured: dict[str, object] = {}
+
+    def fake_engine(url: str, **kwargs: object) -> MagicMock:
+        captured.update(kwargs)
+        return MagicMock()
+
+    settings = Settings(_env_file=None, **overrides)  # type: ignore[call-arg]
+    monkeypatch.setattr(session_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(session_module, "create_async_engine", fake_engine)
+    monkeypatch.setattr(session_module, "_engine", None)
+    session_module.get_engine()
+    return captured
+
+
+def _server_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> dict[str, str]:
+    connect_args = _engine_kwargs(monkeypatch, **overrides)["connect_args"]
+    assert isinstance(connect_args, dict)
+    return dict(connect_args["server_settings"])
+
+
+def test_a_process_can_name_its_db_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker names its sessions after its consumer id, so a survivor
+    can end them when it reaps that consumer."""
+    monkeypatch.setattr(session_module, "_engine", None)
+    monkeypatch.setattr(session_module, "_application_name", None)
+    session_module.set_application_name("securedox-worker:host-1-abc")
+    assert _server_settings(monkeypatch)["application_name"] == "securedox-worker:host-1-abc"
+
+
+def test_sessions_default_to_the_service_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_module, "_application_name", None)
+    server = _server_settings(monkeypatch, service_name="securedox-api")
+    assert server["application_name"] == "securedox-api"
+
+
+def test_the_pool_reuses_warm_connections_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LIFO: light traffic stays on warm connections instead of rotating
+    through the whole pool and reconnecting each one as it ages out."""
+    kwargs = _engine_kwargs(monkeypatch)
+    assert kwargs["pool_use_lifo"] is True
+    assert kwargs["pool_pre_ping"] is True
+
+
+def test_idle_in_transaction_timeout_is_sent_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _server_settings(monkeypatch, db_idle_in_transaction_timeout_ms=15_000)
+    assert server["idle_in_transaction_session_timeout"] == "15000"
+    assert server["statement_timeout"] == "5000"
+
+
+def test_idle_in_transaction_timeout_is_left_to_the_server_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", raising=False)
+    server = _server_settings(monkeypatch)
+    assert "idle_in_transaction_session_timeout" not in server
+
+
+def test_redis_clients_bound_every_command_in_time() -> None:
+    from app.services.queue import connect_redis
+
+    client = connect_redis("redis://localhost:6379/0", socket_timeout=7.0)
+    options = client.connection_pool.connection_kwargs
+
+    # Without these, a command on a half-open connection hangs for minutes.
+    assert options["socket_timeout"] == 7.0
+    assert options["socket_connect_timeout"] == 5.0
+    assert options["socket_keepalive"] is True
+    assert options["health_check_interval"] == 30
+
+
+def test_the_worker_redis_timeout_outlasts_its_blocking_poll() -> None:
+    from worker.main import Worker
+    from worker.settings import WorkerSettings
+
+    settings = WorkerSettings(_env_file=None, poll_timeout_seconds=5)  # type: ignore[call-arg]
+    worker = Worker(settings)
+    options = worker._redis.connection_pool.connection_kwargs
+
+    assert options["socket_timeout"] > settings.poll_timeout_seconds
+    assert options["socket_keepalive"] is True

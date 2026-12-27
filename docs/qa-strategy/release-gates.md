@@ -33,6 +33,20 @@ failures and some evidence not collected, the decision is `ADVISORY`, never
 container image scan; the scorecard lists it as checked by the
 `container image scan` job in `security-gates.yml`.
 
+In the merge gate, the `pr` lane also reads the merge gate plan
+(`reports/merge-gate-plan.json`, or `--plan <path>`). The plan lists the
+reports the areas touched by the change need. A missing report then means
+one of three things:
+
+| Missing report                                    | Status                  | Effect                                                                 |
+| ------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| the plan lists it                                 | 🔴 missing (🟠 if warn) | a blocker: "\<item\>: evidence is missing, and this change needs it"   |
+| the plan does not list it                         | ⚪ not needed           | listed under "Not needed for this change"; main's release lane runs it |
+| produced by another workflow (scans, SBOM, flake) | 🟡 not collected here   | listed under "Not collected in this lane" with the check that runs it  |
+
+Without a plan (the `release-gates.yml` advisory job), every missing report
+is "not collected here".
+
 ## Gate Categories
 
 ### Quality Gates
@@ -103,12 +117,66 @@ The JSON includes:
 - `ai_generated_tests`
 - `blockers`
 - `warnings`
-- `not_collected` (pr lane only: item and the check that collects it)
+- `not_collected` (pr lane only: item, the check that collects it, and
+  `reason`: `elsewhere` or `not_needed`)
+- `metrics` (one row per metric: value, requirement, source, `status` and
+  `level`)
 - `evidence`
+- `generated_at` (ISO 8601, UTC)
+
+A scan count (secrets, SAST, critical vulnerabilities) is `null` when its
+report is absent, never `0`. A scan report that exists but does not parse
+is a blocker in both lanes, so a broken report never reads as clean.
 
 The Markdown report leads with the decision, then blockers, warnings, the
-items not collected (pr lane), and a metrics table with each value, its
-threshold and the evidence file it came from.
+items not collected and not needed (pr lane), and a metrics table with each
+value, its requirement and the evidence file it came from.
+
+### Reading the report
+
+GitHub Markdown cannot color text, so each status starts with a colored
+marker:
+
+| Marker                | Meaning                                                 |
+| --------------------- | ------------------------------------------------------- |
+| 🟢 passed             | the evidence is here and meets the requirement          |
+| 🔴 failed / missing   | failed, or required for this change and absent (blocks) |
+| 🟠 missing            | absent, warning-level only (does not block)             |
+| 🟡 not collected here | another check produces it; see the Note column          |
+| ⚪ not needed / info  | not needed for this change, or informational            |
+
+The decision heading uses 🟢 `GO`, 🟡 `ADVISORY` and 🔴 `NO-GO`. The merge
+gate table uses the same markers, and an area the change does not touch
+reads "⚪ not needed", not "pass".
+
+"Unit line coverage" is informational: it shows the line rate from
+`reports/coverage-unit.xml` (merge gate unit job) and has no threshold.
+
+### Timestamps
+
+Reports are rendered once on the runner, so they cannot follow each
+reader's timezone. They use `REPORT_TIMEZONE` (an IANA name), with a
+12-hour clock and the UTC time alongside, for example
+`Dec 23, 2026, 10:32:46 AM EST (Dec 23, 2026, 3:32:46 PM UTC)`. Both
+`merge-gate.yml` and `release-gates.yml` set it from the repository
+variable `REPORT_TIMEZONE`, defaulting to `America/New_York`. To change it:
+Settings > Secrets and variables > Actions > Variables. An invalid name
+falls back to UTC and says so. The JSON keeps ISO UTC.
+
+### Where to find the reports
+
+| What                                   | Where in GitHub                                                                                 |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Merge gate table and pr-lane scorecard | the sticky comment on the PR; or Actions > the `merge-gate` run > Summary                       |
+| Release scorecard (release lane)       | Actions > `release-gates` run on `main` > Summary; artifact `release-readiness`                 |
+| Flake rate                             | artifact `release-readiness` from a `main` run (`reports/flake-summary.json`)                   |
+| Unit coverage                          | the "Unit line coverage" row; artifact `merge-gate-unit` (`coverage-unit.xml`)                  |
+| Playwright HTML report, JUnit files    | artifact `merge-gate-evidence`                                                                  |
+| Merge gate JSON and plan               | artifact `merge-gate-report`                                                                    |
+| Secret, SAST, dependency scans, SBOM   | Actions > `security-gates` run; artifacts `security-evidence` and `container-security-evidence` |
+| Check results per PR                   | the PR's Checks tab                                                                             |
+
+Artifacts are listed at the bottom of a run's Summary page.
 
 The scorecard reads its thresholds from `release_thresholds` in
 `security/policies/risk-model.yml`. A `GATE_*` environment variable still
@@ -219,15 +287,17 @@ scenarios in `tests/observability/failure-injection-scenarios.json` against
 the running stack and writes `reports/junit-chaos.xml`, the evidence for the
 P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
 
-| Scenario                     | Fault                                                        |
-| ---------------------------- | ------------------------------------------------------------ |
-| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                       |
-| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections     |
-| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all          |
-| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads |
-| `secret-detected`            | a generated token through gitleaks and the scorecard         |
-| `queue-outage-during-upload` | Redis stopped during an upload                               |
-| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff  |
+| Scenario                     | Fault                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `ocr-degradation-latency`    | worker with `OCR_DEGRADATION_RATE=1.0`                                  |
+| `ocr-vendor-unavailable`     | worker pointed at an OCR vendor that refuses connections                |
+| `release-evidence-missing`   | tier gate and scorecard run with no evidence at all                     |
+| `cross-tenant-access-denied` | one tenant reads another tenant's document; token-less reads            |
+| `secret-detected`            | a generated token through gitleaks and the scorecard                    |
+| `queue-outage-during-upload` | Redis stopped during an upload                                          |
+| `worker-crash-recovery`      | worker SIGKILLed with jobs queued, in flight, or in backoff             |
+| `intake-load-shedding`       | API with `INTAKE_MAX_BACKLOG=5`, worker stopped, uploads past the limit |
+| `stuck-document-recovery`    | a queued document's job removed from Redis, its row aged                |
 
 The scenarios stop, kill and recreate services, so they only run with
 `SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
@@ -243,6 +313,195 @@ The scenarios also pin two observability fixes: a cross-tenant read is
 counted as `security_access_denied_total{reason="cross_tenant"}` and alerts
 through `CrossTenantAccessAttempt`, and `securedox_job_retries_total` counts
 each scheduled retry once.
+
+Added on 2026-12-23, after Phase 0 measured each gap:
+
+- **Load shedding.** With the worker stopped, 601 of 601 uploads used to be
+  accepted and the Redis list grew without bound. Once the intake backlog
+  reaches `INTAKE_MAX_BACKLOG` (default 5000), uploads now get 503,
+  `SERVICE_BUSY`, `Retry-After: 30`, nothing is stored, and
+  `securedox_intake_shed_total` counts them (alert `IntakeLoadShedding`).
+- **Stuck documents.** The worker sets `securedox_documents_stuck{status}`
+  every minute (alert `DocumentsStuck`); `python -m worker.recovery` lists
+  them and `--apply` re-stages the ones with no live job.
+- **Retries.** Backoff waits carry +/-50% jitter, so jobs that failed
+  together do not retry together. `WORKER_MAX_RETRIES` counts attempts; its
+  default rose from 3 (dead-letter about 5 s after the first failure) to 5
+  (about 80 s), so a minute-long OCR vendor outage is ridden out.
+- **Queue depth.** The worker sets `securedox_queue_depth` every second for
+  `intake`, `delayed`, `processing` and `dead`; before, only `/ready` set it,
+  and only for the main list.
+- **Duplicate uploads racing.** Identical uploads sent together got 9 x 500
+  and left the losers' bytes in storage; they now get one 202 and 409s.
+- **Edge.** nginx crash-looped as configured and its rate limit answered
+  503 with no `Retry-After`. It now runs unprivileged with a healthcheck and
+  answers 429 with `Retry-After` (1 s for the API, 60 s for sign-in).
+- **Edge 429s are counted.** nginx answers rate-limited requests itself, so
+  the API never saw them. nginx now counts them in
+  `securedox_edge_rate_limited_total{zone="api"|"auth"}` (njs, shared memory,
+  port 9113 on the internal network only). Prometheus scrapes it, and three
+  alerts watch it: `EdgeRateLimiting`, `SignInRateLimiting` and
+  `EdgeMetricsDown` (runbook `docs/sre-runbooks/edge-rate-limiting.md`).
+- **The web image serves a build.** It used to run the Vite dev server: a
+  file watcher that used about a quarter of a CPU and is not meant to face
+  clients. It now builds the app and serves it from unprivileged nginx with a
+  read-only filesystem (7 MB of memory when idle). The API URL is read at
+  start, so one image serves every environment, and a value that is not a
+  plain URL stops the container.
+- **Database outages are 503, not 500.** A statement timeout, a dropped
+  connection or an exhausted pool now returns 503 `DATABASE_UNAVAILABLE` with
+  `Retry-After: 5`. The capacity search found this: a starved Postgres made
+  uploads fail with 500s, which tell a client nothing.
+- **API sessions have an idle-in-transaction limit too.** It is 60 s, against
+  15 s for the worker, because intake writes to storage inside its
+  transaction. Without a limit, a cut-off request keeps a table lock, and a
+  migration's `ALTER TABLE` then queues behind it, with every other query
+  queued behind that.
+- **Redis commands are bounded in time.** Neither the API's nor the worker's
+  Redis client had a socket timeout or keepalive. On a half-open connection
+  (a partition, a failover) a command hung until the kernel gave up on TCP
+  retransmits, which takes minutes. A worker back from a partition could then
+  stay silent and miss rejoining the consumer registry. Every client now
+  comes from `app.services.queue.connect_redis`: 5 s per command for the API,
+  10 s for the worker (longer than its 5 s blocking read), keepalive, and a
+  health check on connections idle for 30 s.
+- **Dead-letter triage.** `python -m worker.recovery --dead-letter [--apply]`
+  drops entries whose document has since finished, replays live ones with a
+  fresh retry budget, and leaves unreadable ones for a human. It replaces a
+  manual `LMOVE` that replayed blindly.
+- **A worker cut off mid-job.** The scale profile's partition scenario found
+  three faults, each now fixed and pinned by a unit test:
+  - The cut-off worker's open transaction kept row locks. The survivor's
+    updates hit the 5 s `statement_timeout` 15 times, used up 5 attempts and
+    dead-lettered 3 of 150 documents. The worker now sets
+    `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` (default 15000), so Postgres ends a
+    silent session and frees its locks. The worker also does no I/O inside a
+    transaction, so the timeout cannot fire on a healthy worker.
+  - When the network came back, the cut-off worker wrote its stale status
+    over a document the survivor had finished (1 of 150 finished twice).
+    Every status change now locks the row and re-reads the status in the
+    transaction that makes the change; a finished document is left alone
+    and the worker logs `job_superseded`.
+  - The survivor drops a reaped worker from the consumer registry, and the
+    returning worker never rejoined. A later crash of that worker would have
+    stranded its jobs. Each heartbeat now re-adds the worker.
+  - Found on 2026-12-25 (1 partition run in 7): a session the cut-off worker
+    left halfway through the extended protocol (query sent, no Sync) is
+    "active" to Postgres, waiting for the client, so neither the
+    idle-in-transaction timeout nor `statement_timeout` ends it. Behind a
+    proxy that stays connected (Toxiproxy here, PgBouncer or a cloud proxy in
+    production) its row lock outlived the idle sessions by about 85 s; the
+    survivor used up 5 attempts and dead-lettered 1 document of 150, which
+    finished late after the heal. Reproduced on demand: such a session held
+    its lock past 30 s while an idle one was ended at 15 s. Each worker now
+    sets its Postgres `application_name` to `securedox-worker:<consumer id>`,
+    and reaping a dead consumer first ends its sessions with
+    `pg_terminate_backend` (same role, no extra privilege), then requeues its
+    jobs. Pinned by unit tests and by
+    `test_a_dead_consumers_stuck_session_is_ended_when_it_is_reaped`, which
+    builds that session against the real stack (lock freed in about 3 s;
+    20 s timeout when the reaper cannot match it).
+- **Image CVEs, found by the release security policy on 2026-12-26.** The
+  web image's base (`nginx-unprivileged:1.27-alpine`, Alpine 3.21.3) had 3
+  critical CVEs (libssl3, libcrypto3, brotli-libs). It now uses
+  `1.31-alpine-slim` (Alpine 3.24.2, 0 criticals; the slim variant drops the
+  njs, xslt and geoip modules a static file server never needs). The edge
+  proxy ran the same old image and was never scanned. It now builds
+  `securedox/edge:local` from `infra/docker/nginx/Dockerfile` (full
+  `1.31-alpine` for njs, plus `brotli-libs=1.2.1-r0` until the base image
+  ships the fix: 0 criticals), and `scripts/scan-container.sh` scans it.
+  Both bases are pinned by digest, so a scan result holds until a pin is
+  moved on purpose. Not scanned, because they stand in for managed or
+  separately run services: Postgres (1 critical), Prometheus (5), Grafana
+  (10), Toxiproxy (2); upgrade them where you run them.
+- **nginx looks up the API and web containers at run time.** It read the
+  names once at start, so it exited while the API was down ("host not found
+  in upstream", 12 restarts) and kept sending traffic to a replaced
+  container's old address: with the API on a new IP, every request through
+  nginx was 502 until nginx restarted. The upstreams now use `resolve` with
+  the container's own DNS servers (`NGINX_LOCAL_RESOLVERS`, answers cached
+  10 s), keep their keepalive pools, and fail over fast (connect timeout 2 s,
+  3 tries, a failed API replica out for 10 s). Measured after the fix: the
+  API on a new IP gives 401 (the API answering) on every request, and nginx
+  starts with the API stopped, serves the web app, and recovers when the API
+  returns, with no restarts. See Known limits for an abrupt replica crash.
+
+### Scale profile
+
+`make up-scale` runs the stack as a small production topology:
+two API replicas behind nginx, two worker replicas, and Toxiproxy between the
+services and Postgres and Redis (`infra/docker/docker-compose.scale.yml`).
+`make seed-volume` adds 200,000 finished documents across 50 tenants, skewed
+so the largest tenant holds about a quarter (54,246) and the smallest 1,354.
+`make test-scale` (`tests/scale/run-scale.sh`) then runs `tests/scale/`, and
+`make test-edge` runs the nginx checks against the base stack.
+
+The merge gate runs it too when a change needs it. The P2 area
+`scale_resilience` covers the queue, the worker, auth tokens across replicas,
+the database session and schema, the compose files and nginx (decision 6 of
+the plan). When a change touches one of those, the planner sets
+`needs_scale=true` and selects `reports/junit-scale.xml` and
+`reports/junit-edge.xml`. The evidence job then runs the edge checks with the
+other suites, and switches to the scale profile last, with a 100,000-row seed.
+A web-only or docs-only change never pays for it.
+
+The full suite also runs nightly in `.github/workflows/scale-nightly.yml`
+(06:17 UTC, or by hand), with the 200,000-row seed and the capacity search.
+That workflow is not a required check: a red run starts an investigation, it
+does not block a merge.
+
+| File                     | What it checks                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `test_edge.py`           | nginx answers 429 with `Retry-After` and counts each one; edge metrics stay internal                          |
+| `test_topology.py`       | requests reach both API replicas; losing one replica fails no reads                                           |
+| `test_two_consumers.py`  | 200 documents, the busy worker killed mid-job: each document finishes exactly once                            |
+| `test_idempotency.py`    | 10 identical uploads raced across replicas: one row, one stored object                                        |
+| `test_network_faults.py` | 200 ms database latency, Redis connections reset, one worker partitioned, a dead worker's stuck session ended |
+| `test_volume.py`         | the list, filter, duplicate and stuck-document queries use their index on 200k rows                           |
+
+Measured on a 2-CPU, 2 GB local Docker VM on 2026-12-23:
+
+- Upload p95 rose from 288 ms to 3,694 ms with 200 ms added to every
+  Postgres response. No upload failed.
+- Re-measured on 2026-12-25: an upload on a warm connection makes about 17
+  round trips (3.4 s at 200 ms). One that opens a new connection takes about
+  10.5 s, because asyncpg introspects the enum types and parses every
+  statement again on each new connection (seen in the Postgres statement
+  log). How many connections the pool replaces during the 20 uploads varies,
+  so the test bounds the median (5,000 ms) and the slowest upload
+  (15,000 ms) instead of p95. The API pool hands out the most recently used
+  connection first (`pool_use_lifo`), so light traffic stays on warm
+  connections. Known limit: after a database failover to a distant region,
+  every new connection pays that setup cost.
+- With Redis connections reset, uploads still got 202 and waited in the
+  outbox until Redis came back.
+- Query times on the seeded table: tenant document list 1.25 ms (largest
+  tenant) and 1.33 ms (smallest), duplicate lookup 1.65 ms, status filter
+  3.20 ms, stuck-document scan 0.31 ms. Before the
+  `ix_documents_tenant_created_id` index, the smallest tenant's first page
+  read 21,628 rows to discard them and took 19 to 20 ms, growing with the
+  table.
+
+#### Capacity
+
+`make test-capacity` (`tests/scale/capacity.sh`, k6 script
+`tests/scale/k6/capacity.js`) uploads through nginx at a constant arrival
+rate, one 60 s step per rate (5, 10, 15, 20, 30, 40, 60, 80 per second after
+a 20 s warm-up), and waits for the workers to drain between steps. A step
+passes when upload p95, error rate and dropped iterations stay inside
+`release_thresholds` (800 ms, 1%, and 1%). It stops at the first failing step
+and writes `reports/capacity.json`:
+
+- `ceiling_rps`: the highest passing rate.
+- `processing_dps`: documents per second the workers finished in a step
+  where the backlog kept growing, so their full rate (null if no step
+  saturated them).
+- `sustainable_rps`: the lower of the two. Above it the backlog grows until
+  load shedding (`INTAKE_MAX_BACKLOG`) starts refusing uploads with 503.
+
+The nightly run writes the figures and the runner's CPU count to its step
+summary. Treat them as a trend on fixed hardware; production capacity needs
+the same script against staging.
 
 ### Making it required
 
@@ -311,6 +570,25 @@ Settings > Code security.
   spec in three browsers). One flaky test is 33%, over the 2% limit, so the
   rate is a coarse tripwire, not a statistic. It gets meaningful as the
   suite grows.
+- Unit coverage is displayed but has no threshold, and
+  `scripts/check-coverage-regression.ts` is not run by any workflow.
+- Scan results are not uploaded as SARIF, so the repository Security >
+  Code scanning tab stays empty; read the `security-evidence` artifact.
+- The capacity ceiling is measured nightly on a 4-vCPU CI runner
+  (`make test-capacity`, "Capacity" below), not on production hardware. A
+  2-CPU local Docker VM cannot give a stable number: identical 30 to 60 s
+  runs at 4 uploads/s gave a p95 anywhere from 99 to 852 ms. Give Docker
+  Desktop more CPUs, or run it in staging, before quoting a local figure.
+- `scale_resilience` is P2: a failing scale run warns and never blocks.
+  Promote it to P1 once the nightly run has a green record in CI.
+- When an API replica dies abruptly, nginx can retry the dead address once
+  more, so the first request after the crash can get a 504: 1 kill in 12 on
+  2026-12-26, so `test_losing_an_api_replica_does_not_fail_reads` (P2) can
+  fail now and then. A per-request lookup (`proxy_pass` with a variable)
+  passed 6 of 6 but dropped the keepalive pool: k6 smoke p95 went from about
+  200 to 280 ms to 204 to 969 ms (median about 390) on the local VM, one run
+  over the 800 ms limit. The pool was kept (user's choice). Deploys and
+  restarts, which replace containers cleanly, are not affected.
 - The PR summary comment needs `pull-requests: write`. On a pull request
   from a fork the token is read-only, so the comment step fails; it is
   `continue-on-error` and never changes the merge gate result.

@@ -30,13 +30,16 @@ import uuid
 from dataclasses import dataclass
 from typing import Final
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
     DuplicateDocumentError,
     PayloadTooLargeError,
+    ServiceBusyError,
     UnsupportedMediaTypeError,
 )
+from app.core.logging import get_logger
 from app.core.security import checksum
 from app.db.session import call_after_commit
 from app.models import Document
@@ -47,6 +50,11 @@ from app.services.queue import JobQueue, build_job
 from app.services.storage import StorageBackend, build_storage_key
 from securedox_observability import metrics
 from securedox_shared import AuditAction, DocumentStatus, DocumentType
+
+logger = get_logger(__name__)
+
+#: The constraint that makes (tenant, checksum) unique; see models/document.py.
+_DEDUPE_CONSTRAINT: Final = "uq_documents_tenant_checksum"
 
 #: Leading bytes that must be present for a declared MIME type to be believed.
 #: A tuple of alternatives per type; JPEG and TIFF both have several legal starts.
@@ -114,6 +122,8 @@ class IntakeService:
         allowed_mime_types: list[str],
         max_upload_bytes: int,
         queue_name: str = "securedox:intake",
+        max_backlog: int = 0,
+        retry_after_seconds: int = 30,
     ) -> None:
         self._session = session
         self._storage = storage
@@ -121,6 +131,8 @@ class IntakeService:
         self._queue_name = queue_name
         self._allowed = frozenset(allowed_mime_types)
         self._max_bytes = max_upload_bytes
+        self._max_backlog = max_backlog
+        self._retry_after = retry_after_seconds
         self._repo = DocumentRepository(session)
         self._audit = AuditService(session)
 
@@ -131,17 +143,13 @@ class IntakeService:
 
     async def accept(self, request: UploadRequest) -> UploadOutcome:
         digest = self._run_gate(request)
+        await self._shed_if_backlogged(request.tenant_id)
 
         existing = await self._repo.find_by_checksum(digest, tenant_id=request.tenant_id)
         if existing is not None:
             # Not an error the user can act on differently, but the client must
             # be able to tell "already have it" from "accepted".
-            metrics.documents_rejected_at_gate_total.labels(
-                tenant_id=request.tenant_id, reason="duplicate"
-            ).inc()
-            metrics.upload_rejections_total.labels(
-                tenant_id=request.tenant_id, reason="duplicate"
-            ).inc()
+            self._count_rejection(request.tenant_id, "duplicate")
             raise DuplicateDocumentError(f"This document was already uploaded as {existing.id}.")
 
         document_id = uuid.uuid4()
@@ -164,7 +172,20 @@ class IntakeService:
             correlation_id=request.correlation_id,
         )
         self._session.add(document)
-        await self._session.flush()
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            # Two identical uploads raced past the lookup above; the unique
+            # constraint let exactly one in. The loser is a duplicate, not a
+            # server error, and its bytes must not stay behind in storage.
+            if _DEDUPE_CONSTRAINT not in str(exc.orig):
+                raise
+            await self._session.rollback()
+            await self._discard_bytes(storage_key)
+            self._count_rejection(request.tenant_id, "duplicate")
+            winner = await self._repo.find_by_checksum(digest, tenant_id=request.tenant_id)
+            where = f" as {winner.id}" if winner is not None else ""
+            raise DuplicateDocumentError(f"This document was already uploaded{where}.") from None
 
         await self._audit.record(
             action=AuditAction.DOCUMENT_UPLOADED,
@@ -211,6 +232,30 @@ class IntakeService:
             raise UnsupportedMediaTypeError("The file contents do not match the declared type.")
 
         return checksum(request.content)
+
+    async def _shed_if_backlogged(self, tenant_id: str) -> None:
+        """Refuse new work, before anything is stored, while the backlog is over its limit.
+
+        A depth of -1 means Redis could not be read. That is not a backlog:
+        the upload goes ahead and the outbox relay publishes it later.
+        """
+        if self._max_backlog <= 0:
+            return
+        depth = await self._queue.depth()
+        if depth < self._max_backlog:
+            return
+        metrics.intake_shed_total.labels(tenant_id=tenant_id).inc()
+        raise ServiceBusyError(retry_after_seconds=self._retry_after)
+
+    async def _discard_bytes(self, storage_key: str) -> None:
+        try:
+            await self._storage.delete(storage_key)
+        except Exception as exc:  # best effort: the duplicate answer matters more
+            logger.warning(
+                "duplicate_upload_bytes_not_deleted",
+                storage_key=storage_key,
+                error_type=type(exc).__name__,
+            )
 
     def _count_rejection(self, tenant_id: str, reason: str) -> None:
         metrics.documents_rejected_at_gate_total.labels(tenant_id=tenant_id, reason=reason).inc()

@@ -4,36 +4,112 @@
   "schemaVersion": 39,
   "version": 1,
   "refresh": "10s",
-  "tags": ["securedox", "sre"],
-  "time": { "from": "now-1h", "to": "now" },
+  "tags": [
+    "securedox",
+    "sre"
+  ],
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "panels": [
     {
       "id": 1,
       "type": "timeseries",
       "title": "HTTP Request Rate",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(rate(http_requests_total[5m])) by (route, status)" }]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_requests_total[5m])) by (route, status)"
+        }
+      ]
     },
     {
       "id": 2,
       "type": "timeseries",
       "title": "API p95 Latency",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, route))" }]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, route))"
+        }
+      ]
     },
     {
       "id": 3,
       "type": "timeseries",
       "title": "Queue Depth",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "securedox_queue_depth" }]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(securedox_queue_depth) by (queue)"
+        }
+      ]
     },
     {
       "id": 4,
       "type": "timeseries",
       "title": "Document Processing p95",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(document_processing_duration_seconds_bucket[5m])) by (le, document_type))" }]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(document_processing_duration_seconds_bucket[5m])) by (le, document_type))"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Uploads Shed (503 + Retry-After)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(securedox_intake_shed_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Stuck Documents",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(securedox_documents_stuck) by (status)"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Edge 429s (nginx rate limit)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(securedox_edge_rate_limited_total[5m])) by (zone)"
+        }
+      ]
     }
   ]
 }

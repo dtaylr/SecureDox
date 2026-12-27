@@ -20,7 +20,10 @@ repos:
         exclude: ^observability/grafana/dashboards/
       - id: check-yaml
         args: ["--allow-multiple-documents"]
-        exclude: ^infra/k8s/overlays/
+        # The scale override uses Compose's `!reset` tag, which plain YAML
+        # loaders reject. `docker compose config` validates it instead, and
+        # the scale-nightly workflow fails if it does not parse.
+        exclude: ^(infra/k8s/overlays/|infra/docker/docker-compose\.scale\.yml$)
       - id: check-toml
       - id: detect-private-key
       - id: no-commit-to-branch
@@ -85,9 +88,18 @@ repos:
       - id: terraform_tflint
 
   - repo: https://github.com/ansible/ansible-lint
-    rev: v24.12.2
+    # v24.12.2 imported ansible.parsing.yaml.constructor, which ansible-core
+    # 2.19+ removed, so the hook crashed before linting anything. The hook
+    # ships with always_run and no file list, so it also linted the whole
+    # repo from its root, without infra/ansible/ansible.cfg (roles_path) or
+    # requirements.yml (collections). --project-dir fixes both, the trailing
+    # path limits linting to the playbooks, and always_run: false lets
+    # `files` decide when it runs.
+    rev: v26.11.1
     hooks:
       - id: ansible-lint
+        args: ["--project-dir", "infra/ansible", "infra/ansible"]
+        always_run: false
         files: ^infra/ansible/
 
   - repo: https://github.com/hadolint/hadolint

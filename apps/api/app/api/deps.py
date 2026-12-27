@@ -91,6 +91,8 @@ async def get_intake_service(
         allowed_mime_types=settings.allowed_mime_types,
         max_upload_bytes=settings.max_upload_bytes,
         queue_name=settings.queue_name,
+        max_backlog=settings.intake_max_backlog,
+        retry_after_seconds=settings.intake_retry_after_seconds,
     )
 
 

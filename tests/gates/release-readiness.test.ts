@@ -39,7 +39,25 @@ type Readiness = {
   };
   blockers: string[];
   warnings: string[];
-  not_collected: Array<{ item: string; checked_by: string }>;
+  not_collected: Array<{
+    item: string;
+    checked_by: string;
+    reason: "elsewhere" | "not_needed";
+  }>;
+  security: { secrets_found: number | null };
+  metrics: Array<{
+    metric: string;
+    value: string;
+    status: string;
+    level: string;
+    note: string;
+  }>;
+};
+
+const row = (readiness: Readiness, metric: string) => {
+  const found = readiness.metrics.find((item) => item.metric === metric);
+  assert.ok(found, `no metrics row "${metric}"`);
+  return found;
 };
 
 const junit = (tests: number, failures = 0, skipped = 0) =>
@@ -355,24 +373,26 @@ describe("report surfaces", () => {
   test("Markdown leads with the decision and lists blockers, warnings, not collected and metric sources", () => {
     const run = scorecard({}, ["--lane", "pr"]);
     const lines = run.markdown.split("\n");
-    assert.equal(lines[0], "## Release readiness: ADVISORY");
+    assert.equal(lines[0], "## 🟡 Release readiness: ADVISORY");
     for (const heading of [
+      "Legend: 🟢 passed",
       "### Blockers (0)",
       "### Warnings (0)",
-      "### Not collected in this lane",
+      "### 🟡 Not collected in this lane",
       "### Metrics",
+      "| Status | Metric | Value | Required | Source | Note |",
     ]) {
       assert.ok(run.markdown.includes(heading), `missing ${heading}`);
     }
     assert.match(
       run.markdown,
-      /\| SBOM generated \| false \| true \| security\/sbom\/securedox-source\.cdx\.json/,
+      /\| 🟡 not collected here \| SBOM generated \| not collected \| CycloneDX and SPDX \| security\/sbom\/securedox-source\.cdx\.json, security\/sbom\/securedox-source\.spdx\.json \| checked by static security gates/,
     );
   });
 
   test("the release lane has no 'not collected' section", () => {
     const run = scorecard({}, ["--no-fail"]);
-    assert.ok(run.markdown.startsWith("## Release readiness: NO-GO\n"));
+    assert.ok(run.markdown.startsWith("## 🔴 Release readiness: NO-GO\n"));
     assert.ok(!run.markdown.includes("Not collected"));
   });
 
@@ -488,6 +508,224 @@ describe("flake rate", () => {
     });
     const run = scorecard(files, ["--no-fail"]);
     assert.ok(run.readiness.blockers.includes("Flake rate exceeds threshold"));
+  });
+});
+
+describe("metric statuses", () => {
+  const plan = (reports: string[]): Record<string, string> => ({
+    "reports/merge-gate-plan.json": JSON.stringify({ reports }),
+  });
+
+  test("an absent scan report reads 'not collected', never 0 (the PR #15 report showed 0)", () => {
+    const run = scorecard({}, ["--lane", "pr"]);
+    assert.equal(run.readiness.security.secrets_found, null);
+    const secrets = row(run.readiness, "Secrets found");
+    assert.equal(secrets.value, "not collected");
+    assert.equal(secrets.status, "not_collected");
+    assert.match(secrets.note, /static security gates/);
+    assert.match(
+      run.markdown,
+      /\| 🟡 not collected here \| Secrets found \| not collected \|/,
+    );
+  });
+
+  test("a present, clean scan report reads 0 and passed", () => {
+    const run = scorecard({ "reports/gitleaks.sarif": sarif(0) }, [
+      "--lane",
+      "pr",
+    ]);
+    assert.equal(run.readiness.security.secrets_found, 0);
+    const secrets = row(run.readiness, "Secrets found");
+    assert.equal(secrets.value, "0");
+    assert.equal(secrets.status, "passed");
+  });
+
+  test("an unreadable scan report blocks in both lanes instead of reading as clean", () => {
+    for (const lane of [[], ["--lane", "pr"]]) {
+      const run = scorecard({ "reports/gitleaks.sarif": "{not json" }, [
+        ...lane,
+        "--no-fail",
+      ]);
+      assert.equal(run.readiness.release_decision, "NO-GO");
+      assert.ok(
+        run.readiness.blockers.includes(
+          "Secret scan report reports/gitleaks.sarif is unreadable",
+        ),
+        JSON.stringify(run.readiness.blockers),
+      );
+      assert.equal(row(run.readiness, "Secrets found").status, "failed");
+    }
+  });
+
+  test("pr lane with a plan: a report this change needs but did not get blocks, and is red", () => {
+    const run = scorecard(plan(["reports/junit-contract.xml"]), [
+      "--lane",
+      "pr",
+      "--no-fail",
+    ]);
+    assert.equal(run.readiness.release_decision, "NO-GO");
+    assert.ok(
+      run.readiness.blockers.includes(
+        "Contract tests: evidence is missing, and this change needs it",
+      ),
+      JSON.stringify(run.readiness.blockers),
+    );
+    const contract = row(run.readiness, "Contract tests");
+    assert.equal(contract.status, "missing");
+    assert.match(run.markdown, /\| 🔴 missing \| Contract tests \|/);
+  });
+
+  test("pr lane with a plan: a report no touched area reads is 'not needed', not missing", () => {
+    const files = { ...fullEvidence(), ...plan(["reports/junit-api.xml"]) };
+    delete files["reports/junit-contract.xml"];
+    delete files["reports/performance-summary.json"];
+    const run = scorecard(files, ["--lane", "pr"]);
+    assert.equal(run.readiness.release_decision, "ADVISORY");
+    assert.deepEqual(run.readiness.blockers, []);
+    assert.equal(row(run.readiness, "Contract tests").status, "not_needed");
+    assert.equal(
+      row(run.readiness, "p95 upload latency (ms)").status,
+      "not_needed",
+    );
+    const notNeeded = run.readiness.not_collected.filter(
+      (entry) => entry.reason === "not_needed",
+    );
+    assert.deepEqual(notNeeded.map((entry) => entry.item).sort(), [
+      "Contract tests",
+      "Performance (k6)",
+    ]);
+    assert.match(run.markdown, /### ⚪ Not needed for this change \(2\)/);
+    assert.match(
+      run.markdown,
+      /\| ⚪ not needed \| Contract tests \| not needed \|/,
+    );
+  });
+
+  test("pr lane with a plan: a needed warning-level report that is missing warns, and is orange", () => {
+    const files = {
+      ...fullEvidence(),
+      ...plan(["reports/performance-summary.json"]),
+    };
+    delete files["reports/performance-summary.json"];
+    const run = scorecard(files, ["--lane", "pr"]);
+    assert.ok(
+      run.readiness.warnings.includes(
+        "Performance (k6): evidence is missing, and this change needs it",
+      ),
+      JSON.stringify(run.readiness.warnings),
+    );
+    assert.match(run.markdown, /\| 🟠 missing \| p95 upload latency \(ms\) \|/);
+  });
+
+  test("pr lane with a plan: a critical suite the change does not need leaves the rate green, with a note", () => {
+    const files = {
+      ...fullEvidence(),
+      ...plan(["reports/junit-api.xml", "reports/junit-ocr.xml"]),
+    };
+    delete files["tests/reports/playwright-results.json"];
+    const run = scorecard(files, ["--lane", "pr"]);
+    const rate = row(run.readiness, "Critical path pass rate");
+    assert.equal(rate.status, "passed");
+    assert.equal(rate.value, "100% of executed");
+    assert.match(rate.note, /e2e \(not needed\)/);
+    assert.deepEqual(run.readiness.blockers, []);
+  });
+
+  test("release lane: every row of an empty checkout is red or orange, none green", () => {
+    const run = scorecard({}, ["--no-fail"]);
+    for (const item of run.readiness.metrics) {
+      if (
+        item.level === "info" ||
+        item.metric === "Unapproved AI-generated tests"
+      )
+        continue;
+      assert.ok(
+        ["missing", "failed"].includes(item.status),
+        `${item.metric}: ${item.status}`,
+      );
+    }
+  });
+
+  test("release lane: full evidence is all green, and a missing DB smoke report now warns", () => {
+    const run = scorecard(fullEvidence());
+    for (const item of run.readiness.metrics) {
+      if (item.level === "info") continue;
+      assert.equal(item.status, "passed", item.metric);
+    }
+    const files = fullEvidence();
+    delete files["reports/junit-db.xml"];
+    const noDb = scorecard(files);
+    assert.equal(noDb.readiness.release_decision, "GO");
+    assert.ok(noDb.readiness.warnings.includes("DB smoke evidence is missing"));
+    assert.match(noDb.markdown, /\| 🟠 missing \| DB smoke \|/);
+  });
+
+  test("unit coverage is shown when the merge gate unit job left it", () => {
+    const run = scorecard(
+      {
+        "reports/coverage-unit.xml":
+          '<?xml version="1.0" ?><coverage version="7" line-rate="0.873" branch-rate="0"></coverage>',
+      },
+      ["--lane", "pr"],
+    );
+    const coverage = row(run.readiness, "Unit line coverage");
+    assert.equal(coverage.value, "87.3%");
+    assert.equal(coverage.status, "info");
+  });
+});
+
+describe("report timestamps", () => {
+  const generated = (env: Record<string, string>) =>
+    scorecard({}, ["--lane", "pr"], env).markdown.match(
+      /^Generated (.*)\.$/m,
+    )?.[1] ?? "";
+  const clock = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2}\s(?:AM|PM)`;
+
+  test("REPORT_TIMEZONE gives a 12-hour local time with UTC alongside", () => {
+    assert.match(
+      generated({ REPORT_TIMEZONE: "America/New_York" }),
+      new RegExp(`^${clock} (?:EST|EDT) \\(${clock} UTC\\)$`),
+    );
+  });
+
+  test("unset REPORT_TIMEZONE gives UTC only", () => {
+    assert.match(
+      generated({ REPORT_TIMEZONE: "" }),
+      new RegExp(`^${clock} UTC$`),
+    );
+  });
+
+  test("an invalid REPORT_TIMEZONE falls back to UTC and says so", () => {
+    assert.match(
+      generated({ REPORT_TIMEZONE: "Mars/Olympus" }),
+      new RegExp(
+        `^${clock} UTC \\(REPORT_TIMEZONE "Mars/Olympus" is not a valid timezone\\)$`,
+      ),
+    );
+  });
+
+  test("the JSON keeps the ISO UTC timestamp", () => {
+    const run = scorecard({}, ["--lane", "pr"], {
+      REPORT_TIMEZONE: "America/New_York",
+    });
+    const iso = (run.readiness as unknown as { generated_at: string })
+      .generated_at;
+    assert.match(iso, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
+  test("both report workflows set REPORT_TIMEZONE from the repository variable", () => {
+    for (const file of ["merge-gate.yml", "release-gates.yml"]) {
+      const parsed = parse(
+        readFileSync(join(ROOT, ".github/workflows", file), "utf8"),
+      ) as {
+        env?: Record<string, string>;
+      };
+      assert.equal(
+        parsed.env?.REPORT_TIMEZONE,
+        "${{ vars.REPORT_TIMEZONE || 'America/New_York' }}",
+        file,
+      );
+    }
   });
 });
 

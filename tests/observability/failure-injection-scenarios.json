@@ -82,6 +82,26 @@
         "test_job_in_flight_survives_a_worker_kill",
         "test_job_waiting_on_retry_backoff_survives_a_worker_restart"
       ]
+    },
+    {
+      "id": "intake-load-shedding",
+      "runbook": "docs/sre-runbooks/intake-queue-outage.md",
+      "injection": "Run the API with INTAKE_MAX_BACKLOG=5, stop the worker and upload past the limit.",
+      "expected_signals": [
+        "securedox_intake_shed_total",
+        "securedox_queue_depth"
+      ],
+      "tests": ["test_backlog_over_its_limit_is_shed_with_retry_after"]
+    },
+    {
+      "id": "stuck-document-recovery",
+      "runbook": "docs/sre-runbooks/intake-queue-outage.md",
+      "injection": "Remove a queued document's job from Redis and age its row past STUCK_DOCUMENT_AFTER_SECONDS.",
+      "expected_signals": ["securedox_documents_stuck"],
+      "tests": [
+        "test_stranded_document_is_counted_then_recovered",
+        "test_recovery_leaves_a_document_with_a_live_job_alone"
+      ]
     }
   ]
 }

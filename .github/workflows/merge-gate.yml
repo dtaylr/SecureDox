@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Timezone for report timestamps (12-hour clock, UTC shown alongside).
+  # Change it with the repository variable REPORT_TIMEZONE (an IANA name).
+  REPORT_TIMEZONE: ${{ vars.REPORT_TIMEZONE || 'America/New_York' }}
+
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -39,6 +44,9 @@ jobs:
     timeout-minutes: 10
     outputs:
       needs_stack: ${{ steps.plan.outputs.needs_stack }}
+      # True when an applicable area reads reports/junit-scale.xml: the
+      # evidence job then also runs the scale profile (scale_resilience, P2).
+      needs_scale: ${{ steps.plan.outputs.needs_scale }}
       applicable_areas: ${{ steps.plan.outputs.applicable_areas }}
       # Test selection: the reports the applicable areas read. The evidence
       # job runs only the suites that write them.
@@ -127,7 +135,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.needs_stack == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Suites, then chaos, then the scale profile when a change selects all three.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -149,13 +158,12 @@ jobs:
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
 
-      # nginx is left out on purpose: no suite goes through it (they call the
-      # API on :8000 and the web app on :3000), and it currently crash-loops
-      # under cap_drop ALL, which would make --wait flaky for unrelated reasons.
+      # nginx is started too: the edge checks (reports/junit-edge.xml) go
+      # through it, and it is health checked, so --wait catches a bad config.
       - name: Start stack
         run: |
           docker compose -f infra/docker/docker-compose.yml --env-file .env \
-            up -d --build --wait postgres redis api worker web
+            up -d --build --wait postgres redis api worker web nginx
           make migrate
           make seed
 
@@ -192,6 +200,7 @@ jobs:
           run_suite reports/junit-contract.xml yarn test:contract
           run_suite tests/reports/playwright-results.json yarn test:e2e
           run_suite reports/performance-summary.json ./scripts/run-performance.sh smoke
+          run_suite reports/junit-edge.xml env SECUREDOX_EDGE=1 .venv/bin/python -m pytest tests/scale/test_edge.py -v --junitxml=reports/junit-edge.xml
           exit "$status"
 
       # P2 area extended_chaos, only when an applicable area reads its report.
@@ -205,15 +214,29 @@ jobs:
           PYTHON: .venv/bin/python
         run: ./tests/chaos/run-scenarios.sh
 
+      # P2 area scale_resilience, only when an applicable area reads its
+      # report. It switches the stack to the scale profile (two replicas,
+      # Toxiproxy, a 100k-row seed), so it runs after every other suite. P2
+      # failures only warn; the gate reads reports/junit-scale.xml and decides.
+      - name: Scale profile (P2)
+        if: contains(format(',{0},', needs.plan.outputs.reports), ',reports/junit-scale.xml,')
+        continue-on-error: true
+        env:
+          PYTHON: .venv/bin/python
+        run: |
+          make up-scale
+          make seed-volume ROWS=100000
+          ./tests/scale/run-scale.sh
+
       - name: Capture stack logs
         if: always()
         run: |
-          docker compose -f infra/docker/docker-compose.yml --env-file .env ps > reports/stack-ps.txt 2>&1 || true
-          docker compose -f infra/docker/docker-compose.yml --env-file .env logs --no-color --tail=300 > reports/stack-logs.txt 2>&1 || true
+          docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.scale.yml --env-file .env ps > reports/stack-ps.txt 2>&1 || true
+          docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.scale.yml --env-file .env logs --no-color --tail=300 > reports/stack-logs.txt 2>&1 || true
 
       - name: Stop stack
         if: always()
-        run: docker compose -f infra/docker/docker-compose.yml --env-file .env down -v --remove-orphans
+        run: docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.scale.yml --env-file .env down -v --remove-orphans
 
       - name: Upload evidence
         if: always()

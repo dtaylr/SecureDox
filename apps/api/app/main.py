@@ -14,13 +14,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from redis.asyncio import Redis
+from sqlalchemy.exc import OperationalError as DatabaseOperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1 import root_router
 from app.api.v1 import router as v1_router
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, DatabaseUnavailableError
 from app.core.logging import configure_logging, get_logger
 from app.db.session import dispose_engine
 from app.observability import (
@@ -29,7 +30,7 @@ from app.observability import (
     SecurityHeadersMiddleware,
 )
 from app.schemas.common import ErrorBody, ErrorDetail, ErrorResponse
-from app.services.queue import RedisQueue
+from app.services.queue import RedisQueue, connect_redis
 from app.services.storage import build_storage
 from securedox_observability import configure_tracing
 
@@ -43,6 +44,7 @@ def _error_response(
     message: str,
     correlation_id: str,
     details: list[ErrorDetail] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorBody(
@@ -55,7 +57,7 @@ def _error_response(
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(mode="json"),
-        headers={"X-SecureDox-Error-Code": code},
+        headers={**(headers or {}), "X-SecureDox-Error-Code": code},
     )
 
 
@@ -67,7 +69,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     """Funnel every failure into the one error envelope.
 
     Four handlers, because FastAPI raises three exception families and Python
-    raises the fourth. Without all four, a client would occasionally receive
+    raises the fourth, plus one that turns a database outage into 503. Without all four, a client would occasionally receive
     FastAPI's default `{"detail": ...}` shape and every client parser would
     need two code paths.
     """
@@ -84,6 +86,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             message=exc.message,
             correlation_id=correlation_id,
             details=[ErrorDetail(**d) for d in exc.details],
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -112,6 +115,22 @@ def register_exception_handlers(app: FastAPI) -> None:
             code="HTTP_ERROR",
             message=str(exc.detail),
             correlation_id=_correlation_of(request),
+        )
+
+    @app.exception_handler(DatabaseOperationalError)
+    @app.exception_handler(PoolTimeoutError)
+    async def _handle_database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+        # A statement timeout, a dropped connection or an exhausted pool: the
+        # request may succeed in a moment, so say so instead of answering 500.
+        # The exception text can quote SQL parameters, so only its type is logged.
+        logger.error("database_unavailable", error_type=type(exc).__name__)
+        unavailable = DatabaseUnavailableError()
+        return _error_response(
+            status_code=unavailable.http_status,
+            code=unavailable.code,
+            message=unavailable.message,
+            correlation_id=_correlation_of(request),
+            headers=unavailable.headers,
         )
 
     @app.exception_handler(Exception)
@@ -146,7 +165,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         service_name=settings.service_name, service_version=settings.service_version
     )
 
-    app.state.redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    app.state.redis = connect_redis(
+        str(settings.redis_url), socket_timeout=settings.redis_socket_timeout_seconds
+    )
     app.state.queue = RedisQueue(app.state.redis, settings.queue_name)
     app.state.storage = build_storage(settings.storage_backend, settings.storage_local_path)
 

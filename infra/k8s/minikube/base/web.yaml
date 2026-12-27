@@ -30,13 +30,14 @@ spec:
           ports:
             - containerPort: 3000
           env:
+            # Read at start by the image (infra/docker/web/40-runtime-config.sh).
             - { name: VITE_API_BASE_URL, value: http://securedox.local }
           readinessProbe:
-            httpGet: { path: /, port: 3000 }
+            httpGet: { path: /healthz, port: 3000 }
             initialDelaySeconds: 10
             periodSeconds: 5
           livenessProbe:
-            httpGet: { path: /, port: 3000 }
+            httpGet: { path: /healthz, port: 3000 }
             initialDelaySeconds: 20
             periodSeconds: 10
           resources:
@@ -49,10 +50,9 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
           volumeMounts:
-            - { name: web-vite-cache, mountPath: /app/apps/web/node_modules/.vite }
+            # nginx's pid, temp files and the runtime config.js live here.
             - { name: web-tmp, mountPath: /tmp }
       volumes:
-        - { name: web-vite-cache, emptyDir: {} }
         - { name: web-tmp, emptyDir: {} }
 ---
 apiVersion: v1

@@ -27,9 +27,10 @@ ENV_FILE=".env"
 restore_stack() {
   # Fault variables must not leak into the restore.
   env -u OCR_PROVIDER -u OCR_VENDOR_URL -u OCR_VENDOR_API_KEY -u OCR_TIMEOUT_SECONDS \
-    -u OCR_DEGRADATION_RATE -u WORKER_MAX_RETRIES \
+    -u OCR_DEGRADATION_RATE -u WORKER_MAX_RETRIES -u INTAKE_MAX_BACKLOG \
+    -u STUCK_CHECK_INTERVAL_SECONDS -u STUCK_DOCUMENT_AFTER_SECONDS \
     docker compose -f infra/docker/docker-compose.yml --env-file "$ENV_FILE" \
-    up -d --no-deps --no-build --wait redis worker
+    up -d --no-deps --no-build --wait redis api worker
 }
 
 mkdir -p reports
@@ -38,7 +39,7 @@ SECUREDOX_CHAOS=1 "$PYTHON" -m pytest tests/chaos -v -rxX \
   --junitxml=reports/junit-chaos.xml "$@" || status=$?
 
 if ! restore_stack; then
-  echo "run-scenarios: could not restore redis and worker; check 'make ps'." >&2
+  echo "run-scenarios: could not restore redis, api and worker; check 'make ps'." >&2
   [[ $status -ne 0 ]] || status=1
 fi
 

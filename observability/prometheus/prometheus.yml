@@ -13,6 +13,14 @@ scrape_configs:
         labels:
           service_name: securedox-api
 
+  - job_name: securedox-edge
+    # 429s nginx answers itself (edge_metrics.js); they never reach the API.
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["nginx:9113"]
+        labels:
+          service_name: securedox-edge
+
   - job_name: securedox-worker
     metrics_path: /metrics
     static_configs:

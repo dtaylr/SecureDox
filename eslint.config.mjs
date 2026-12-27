@@ -39,15 +39,26 @@ export default tseslint.config(
       // `_`-prefixed names mark intentionally unused parameters and bindings.
       "@typescript-eslint/no-unused-vars": [
         "error",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+        },
       ],
     },
   },
   {
     // k6 scripts run in k6's own JavaScript runtime, which injects these.
-    files: ["tests/performance/k6/**/*.js"],
+    files: ["tests/performance/k6/**/*.js", "tests/scale/k6/**/*.js"],
     languageOptions: {
       globals: { __ENV: "readonly", __VU: "readonly", __ITER: "readonly" },
+    },
+  },
+  {
+    // nginx's njs runtime injects `ngx` (shared dicts, logging).
+    files: ["infra/docker/nginx/**/*.js"],
+    languageOptions: {
+      globals: { ngx: "readonly" },
     },
   },
   {

@@ -221,7 +221,7 @@ Primary commands:
 
 ## Phase 11 Infrastructure and Platform
 
-- Nginx load balancer: `infra/docker/nginx.conf` with reverse proxy routing,
+- Nginx load balancer: `infra/docker/nginx/default.conf.template` with reverse proxy routing,
   request/correlation forwarding, security headers, rate limiting, upload
   limit, timeouts, health routes, and metrics restriction.
 - Docker Compose hardening: `infra/docker/docker-compose.yml` with container

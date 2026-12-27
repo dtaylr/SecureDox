@@ -1,0 +1,126 @@
+name: scale-nightly
+
+# The production-like topology (infra/docker/docker-compose.scale.yml): 2 API
+# and 2 worker replicas behind nginx, Toxiproxy in front of Postgres and
+# Redis, and 200,000 seeded documents. It is too slow and too heavy for every
+# pull request, so it runs nightly on main and on demand. It is not a required
+# check: a failure here opens an investigation, it does not block a merge.
+#
+# Order matters: the edge checks need nginx's production rate limit, which the
+# scale profile raises (one k6 host stands in for many users), so they run on
+# the base stack first.
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # 06:17 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-nightly
+  cancel-in-progress: false
+
+jobs:
+  scale:
+    name: scale suite
+    runs-on: ubuntu-latest
+    # Suite about 10 min; the capacity search adds up to 8 steps of 60 s plus drains.
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          mkdir -p reports
+          cp .env.example .env
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r tests/requirements.txt
+
+      - name: Start base stack
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d --build --wait postgres redis api worker web nginx
+          make migrate
+          make seed
+
+      - name: Edge checks (production rate limits)
+        run: make test-edge
+
+      - name: Start scale profile
+        run: make up-scale
+
+      - name: Seed production volume
+        run: make seed-volume
+
+      - name: Scale suite
+        run: PYTHON=.venv/bin/python ./tests/scale/run-scale.sh
+
+      - name: k6 smoke through the load balancer
+        run: API_BASE_URL=http://localhost:8080 ./scripts/run-performance.sh smoke
+
+      # Rising upload rates until p95, errors or dropped iterations leave
+      # release_thresholds. A measurement, not a check: the ceiling and the
+      # runner's CPU count go to the step summary and reports/capacity.json.
+      - name: Capacity (throughput ceiling)
+        if: always()
+        run: |
+          make test-capacity
+          python3 -c "
+          import json; r = json.load(open('reports/capacity.json'))
+          print('### Capacity'); print()
+          print(f\"Ceiling **{r['ceiling_rps']} uploads/s** within SLO, workers {r['processing_dps']} docs/s, sustainable **{r['sustainable_rps']}/s** on {r['environment']['docker_cpus']} CPUs.\")
+          " >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stack logs
+        if: failure()
+        run: |
+          docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.scale.yml \
+            --env-file .env logs --tail=200
+
+      - name: Stop stack
+        if: always()
+        run: |
+          docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.scale.yml \
+            --env-file .env down -v --remove-orphans
+
+      - name: Upload scale evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: scale-evidence
+          path: |
+            reports/junit-edge.xml
+            reports/junit-scale.xml
+            reports/performance-summary.json
+            reports/capacity.json
+            reports/capacity/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Display only: one page over the scale evidence, linked from the summary.
+  dashboard:
+    name: scale dashboard (advisory)
+    needs: scale
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Download scale evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: scale-evidence
+          path: reports
+
+      - uses: ./.github/actions/run-dashboard
+        with:
+          title: Nightly scale dashboard
+          file: scale-dashboard.html

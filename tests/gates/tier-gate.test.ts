@@ -24,8 +24,10 @@ import {
   globToRegExp,
   loadRiskPolicy,
   neededReports,
+  needsScale,
   needsStack,
   parseRiskPolicy,
+  SCALE_REPORTS,
   STACKLESS_REPORTS,
   validateWaivers,
 } from "../../scripts/gates/lib/tier-policy.ts";
@@ -822,7 +824,8 @@ describe("real policy", () => {
       ),
     );
     for (const report of named) {
-      if (STACKLESS_REPORTS.has(report)) continue;
+      // The scale profile is nightly only; the next test covers it.
+      if (STACKLESS_REPORTS.has(report) || SCALE_REPORTS.has(report)) continue;
       assert.ok(
         suites.has(report) || steps.has(report),
         `no suite in merge-gate.yml writes ${report}`,
@@ -835,12 +838,101 @@ describe("real policy", () => {
       );
   });
 
+  describe("the slow P2 suites stay off pull requests but still run", () => {
+    const workflow = (file: string) =>
+      readFileSync(join(".github/workflows", file), "utf8");
+    // Whole-suite calls only: the script name at the end of a line.
+    const FULL_CHAOS = /\.\/tests\/chaos\/run-scenarios\.sh$/m;
+
+    test("the scale profile runs nightly, never on a pull request", () => {
+      const nightly = workflow("scale-nightly.yml");
+      assert.match(nightly, /^\s+- cron: /m);
+      assert.match(nightly, /\.\/tests\/scale\/run-scale\.sh$/m);
+      assert.ok(!workflow("merge-gate.yml").includes("run-scale.sh"));
+    });
+
+    test("every chaos scenario runs on main; a pull request runs only scenarios the policy names", () => {
+      assert.match(workflow("release-gates.yml"), FULL_CHAOS);
+      const mergeGate = workflow("merge-gate.yml");
+      assert.doesNotMatch(mergeGate, FULL_CHAOS);
+      const selected =
+        /run-scenarios\.sh -k "([^"]+)"/.exec(mergeGate)?.[1]?.split(" or ") ??
+        [];
+      assert.ok(selected.length > 0, "no critical scenario is selected");
+      // A renamed scenario would silently select nothing.
+      const chaos = real.areas.find((area) => area.name === "extended_chaos");
+      const known = (chaos?.evidence ?? []).flatMap((evidence) =>
+        evidence.kind === "junit" ? evidence.tests : [],
+      );
+      for (const name of selected)
+        assert.ok(
+          known.includes(name),
+          `${name} is not extended_chaos evidence`,
+        );
+    });
+
+    test("neither the chaos job nor the dashboard can block a merge", () => {
+      const jobs = (
+        parse(workflow("merge-gate.yml")) as {
+          jobs: Record<
+            string,
+            {
+              needs?: string | string[];
+              steps: { name?: string; if?: string }[];
+            }
+          >;
+        }
+      ).jobs;
+      const failClosed = (jobs.gate?.steps ?? []).filter((step) =>
+        step.name?.startsWith("Fail closed"),
+      );
+      assert.ok(failClosed.length > 0);
+      for (const step of failClosed)
+        assert.ok(!step.if?.includes("needs.chaos"), step.name);
+      assert.ok(!jobs.gate?.needs?.includes("dashboard"));
+    });
+  });
+
   test("a runbook-only change applies nothing and needs no stack", () => {
     const applicable = applicableAreas(real, [
       "docs/sre-runbooks/intake-queue-outage.md",
     ]);
     assert.equal(applicable.size, 0);
     assert.equal(needsStack(real, applicable), false);
+    assert.equal(needsScale(real, applicable), false);
+  });
+
+  test("a worker change selects the scale profile and the edge checks", () => {
+    const applicable = applicableAreas(real, [
+      "apps/worker/worker/processor.py",
+    ]);
+    assert.ok(applicable.has("scale_resilience"));
+    const reports = neededReports(real, applicable);
+    assert.ok(reports.includes("reports/junit-scale.xml"));
+    assert.ok(reports.includes("reports/junit-edge.xml"));
+    assert.equal(needsScale(real, applicable), true);
+  });
+
+  test("an nginx config change selects the scale area", () => {
+    const applicable = applicableAreas(real, [
+      "infra/docker/nginx/default.conf.template",
+    ]);
+    assert.ok(applicable.has("scale_resilience"));
+    assert.equal(needsScale(real, applicable), true);
+  });
+
+  test("a web-only change does not pay for the scale profile", () => {
+    const applicable = applicableAreas(real, ["apps/web/src/main.tsx"]);
+    assert.equal(applicable.has("scale_resilience"), false);
+    assert.equal(needsScale(real, applicable), false);
+  });
+
+  test("scale_resilience is P2: a failing scale run warns, never blocks", () => {
+    assert.equal(
+      real.areas.find((area) => area.name === "scale_resilience")?.tier,
+      "P2",
+    );
+    assert.deepEqual([...SCALE_REPORTS], ["reports/junit-scale.xml"]);
   });
 });
 
@@ -889,7 +981,8 @@ describe("CLI", () => {
     const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
     assert.equal(
       readFileSync(output, "utf8"),
-      `needs_stack=true\napplicable_areas=${Object.keys(plan.applicable).join(",")}\n` +
+      `needs_stack=true\nneeds_scale=false\n` +
+        `applicable_areas=${Object.keys(plan.applicable).join(",")}\n` +
         `reports=${plan.reports.join(",")}\n`,
     );
     assert.ok(Object.keys(plan.applicable).includes("auth"));
@@ -915,7 +1008,7 @@ describe("CLI", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      "needs_stack=false\napplicable_areas=\nreports=\n",
+      "needs_stack=false\nneeds_scale=false\napplicable_areas=\nreports=\n",
     );
   });
 
@@ -942,10 +1035,13 @@ describe("CLI", () => {
       JSON.parse(readFileSync(join(dir, "gate.json"), "utf8")).decision,
       "BLOCK",
     );
-    assert.match(
-      readFileSync(join(dir, "gate.md"), "utf8"),
-      /## Merge gate: BLOCK/,
-    );
+    const gateMd = readFileSync(join(dir, "gate.md"), "utf8");
+    assert.match(gateMd, /## 🔴 Merge gate: BLOCK/);
+    assert.match(gateMd, /^Legend: 🟢 passed · 🟠 warning/m);
+    assert.match(gateMd, /\| 🔴 \*\*BLOCK\*\* \|/);
+    // An area the change does not touch reads "not needed", never "pass".
+    assert.match(gateMd, /\| not applicable \| ⚪ not needed \|/);
+    assert.doesNotMatch(gateMd, /\| not applicable \| 🟢 pass \|/);
     const advisory = node([
       "evaluate",
       ...common,

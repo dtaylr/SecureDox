@@ -9,11 +9,20 @@ name: merge-gate
 #   plan      diff the PR, pick the applicable areas, decide if the stack is needed
 #   unit      always: service unit tests (no stack), evidence for several areas
 #   evidence  only when needed: start the stack and run the suites that
-#             produce P0/P1 evidence; the P2 chaos scenarios run last, and
-#             only when extended_chaos applies
-#   gate      evaluate the evidence against the policy; this job's name,
+#             produce P0/P1 evidence
+#   chaos     only when extended_chaos applies, beside the evidence job on its
+#             own stack: the two scenarios where a fault could lose a document
+#   gate     evaluate the evidence against the policy; this job's name,
 #             "merge gate", is the required status check in
-#             .github/rulesets/main.json
+#             .github/rulesets/main.json. Then, advisory only: the pr-lane
+#             release scorecard over the same evidence, and one PR comment
+#             (updated in place) with both tables
+#   dashboard advisory: one page over all of it, opened from the job summary
+#
+# Pull requests must finish in 5 to 10 minutes. The slow P2 suites run
+# elsewhere: every chaos scenario on each push to main (release-gates.yml),
+# the scale profile nightly and on demand (scale-nightly.yml). On a PR their
+# areas therefore read "missing", which P2 ignores.
 #
 # Docs-only and other non-runtime PRs skip the stack, so they stay fast.
 # Security scanning (secrets, critical vulns, SBOM) stays in security-gates.yml;
@@ -25,6 +34,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Timezone for report timestamps (12-hour clock, UTC shown alongside).
+  # Change it with the repository variable REPORT_TIMEZONE (an IANA name).
+  REPORT_TIMEZONE: ${{ vars.REPORT_TIMEZONE || 'America/New_York' }}
 
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number || github.ref }}
@@ -125,7 +139,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.needs_stack == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -147,13 +161,12 @@ jobs:
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r tests/requirements.txt
 
-      # nginx is left out on purpose: no suite goes through it (they call the
-      # API on :8000 and the web app on :3000), and it currently crash-loops
-      # under cap_drop ALL, which would make --wait flaky for unrelated reasons.
+      # nginx is started too: the edge checks (reports/junit-edge.xml) go
+      # through it, and it is health checked, so --wait catches a bad config.
       - name: Start stack
         run: |
           docker compose -f infra/docker/docker-compose.yml --env-file .env \
-            up -d --build --wait postgres redis api worker web
+            up -d --build --wait postgres redis api worker web nginx
           make migrate
           make seed
 
@@ -190,18 +203,8 @@ jobs:
           run_suite reports/junit-contract.xml yarn test:contract
           run_suite tests/reports/playwright-results.json yarn test:e2e
           run_suite reports/performance-summary.json ./scripts/run-performance.sh smoke
+          run_suite reports/junit-edge.xml env SECUREDOX_EDGE=1 .venv/bin/python -m pytest tests/scale/test_edge.py -v --junitxml=reports/junit-edge.xml
           exit "$status"
-
-      # P2 area extended_chaos, only when an applicable area reads its report.
-      # The scenarios stop, kill and recreate stack services, so they run
-      # after every other suite. P2 failures only warn, so a failing scenario
-      # never fails this job; the gate reads reports/junit-chaos.xml and decides.
-      - name: Chaos scenarios (P2)
-        if: contains(format(',{0},', needs.plan.outputs.reports), ',reports/junit-chaos.xml,')
-        continue-on-error: true
-        env:
-          PYTHON: .venv/bin/python
-        run: ./tests/chaos/run-scenarios.sh
 
       - name: Capture stack logs
         if: always()
@@ -223,14 +226,71 @@ jobs:
             tests/reports/
           if-no-files-found: warn
 
+  # P2 area extended_chaos, only when an applicable area reads its report. The
+  # scenarios kill and stop stack services, so they get a stack of their own.
+  # P2 failures only warn: the gate reads reports/junit-chaos.xml and decides,
+  # and nothing that happens in this job can block the merge.
+  chaos:
+    name: merge gate chaos (critical scenarios)
+    needs: plan
+    if: contains(format(',{0},', needs.plan.outputs.reports), ',reports/junit-chaos.xml,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          mkdir -p reports
+          cp .env.example .env
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r tests/requirements.txt
+
+      - name: Start stack
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d --build --wait postgres redis api worker
+          make migrate
+          make seed
+
+      # The worker is killed with a job in flight; Redis stops during an upload.
+      - name: Critical chaos scenarios (P2)
+        continue-on-error: true
+        env:
+          PYTHON: .venv/bin/python
+        run: ./tests/chaos/run-scenarios.sh -k "test_job_in_flight_survives_a_worker_kill or test_upload_during_queue_outage_is_relayed_after_recovery"
+
+      - name: Capture stack logs
+        if: always()
+        run: docker compose -f infra/docker/docker-compose.yml --env-file .env logs --no-color --tail=300 > reports/chaos-stack-logs.txt 2>&1 || true
+
+      - name: Upload chaos evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: merge-gate-chaos
+          path: |
+            reports/junit-chaos.xml
+            reports/chaos-stack-logs.txt
+          if-no-files-found: warn
+
   gate:
     name: merge gate
-    needs: [plan, unit, evidence]
+    needs: [plan, unit, evidence, chaos]
     # Always runs, so the required check always reports, including when the
     # evidence job is skipped (nothing needed the stack) or failed.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # pull-requests: write is only for the sticky summary comment below.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Fail closed without a plan
         if: needs.plan.result != 'success'
@@ -272,6 +332,14 @@ jobs:
           name: merge-gate-evidence
           path: .
 
+      - name: Download chaos evidence
+        if: needs.chaos.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: merge-gate-chaos
+          path: reports
+
       - name: Evaluate tier policy
         run: yarn -s gate:tiers evaluate --plan reports/merge-gate-plan.json --output reports/merge-gate.json
 
@@ -291,6 +359,31 @@ jobs:
           echo "::error::evidence job finished as '${EVIDENCE_RESULT}'; the gate cannot trust partial evidence."
           exit 1
 
+      # Advisory from here to the comment: the release scorecard over this
+      # PR's evidence, in the pr lane (evidence this PR did not collect is
+      # listed with the check that does collect it). Both steps run even
+      # when a step above failed, and neither changes this job's result.
+      - name: Release readiness scorecard (pr lane, advisory)
+        if: ${{ !cancelled() && needs.plan.result == 'success' }}
+        continue-on-error: true
+        run: yarn -s gate:release --no-fail --lane pr > /dev/null
+
+      # One comment per PR, updated in place on every run. The job results
+      # are passed in so the comment flags a fail-closed job even when the
+      # tier table itself reads PASS.
+      - name: Post summary comment on the PR (advisory)
+        if: ${{ !cancelled() && needs.plan.result == 'success' && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          NEEDS_STACK: ${{ needs.plan.outputs.needs_stack }}
+        run: ./scripts/gates/post-pr-summary.sh
+
       - name: Upload gate report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -300,4 +393,38 @@ jobs:
             reports/merge-gate.json
             reports/merge-gate.md
             reports/merge-gate-plan.json
+            reports/release-readiness.json
+            reports/release-readiness.md
           if-no-files-found: warn
+
+  # Display only, after the required check has reported, so it adds nothing to
+  # the time a merge waits and cannot change the result.
+  dashboard:
+    name: run dashboard (advisory)
+    needs: [plan, unit, evidence, chaos, gate]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # Every report except the evidence sits directly in reports/. A pattern
+      # that matches nothing is not an error, so skipped jobs need no condition.
+      - name: Download gate, unit and chaos reports
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: merge-gate-{report,unit,chaos}
+          merge-multiple: true
+          path: reports
+
+      - name: Download evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: merge-gate-evidence
+          merge-multiple: true
+          path: .
+
+      - uses: ./.github/actions/run-dashboard
+        with:
+          title: Merge gate dashboard
+          file: merge-gate-dashboard.html

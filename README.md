@@ -165,5 +165,5 @@ Best files to inspect first:
 - `tests/db/test_integrity_boundaries.py`
 - `tests/contract/`
 - `observability/grafana/dashboards/`
-- `infra/docker/nginx.conf`
+- `infra/docker/nginx/default.conf.template`
 - `infra/k8s/minikube/base/`

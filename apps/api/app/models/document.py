@@ -18,6 +18,7 @@ from sqlalchemy import (
     Index,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy import (
     Enum as SAEnum,
@@ -51,10 +52,26 @@ class Document(Base, TimestampMixin):
         UniqueConstraint("tenant_id", "checksum_sha256", name="uq_documents_tenant_checksum"),
         CheckConstraint("size_bytes > 0", name="size_positive"),
         CheckConstraint("page_count IS NULL OR page_count >= 0", name="page_count_non_negative"),
-        # The list view is always "this tenant, newest first, optionally by
-        # status" — this index serves all three shapes.
+        # The list view is "this tenant, newest first, optionally by status".
+        # Filtered by status, this index serves it.
         Index("ix_documents_tenant_status_created", "tenant_id", "status", "created_at"),
+        # Unfiltered, the page needs an index in its exact order; without it
+        # Postgres walked the global created_at index and threw away other
+        # tenants' rows (migration 0005 has the measurements).
+        Index(
+            "ix_documents_tenant_created_id",
+            "tenant_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
         Index("ix_documents_correlation_id", "correlation_id"),
+        # Only in-flight rows: serves the worker's cross-tenant stuck check
+        # (migration 0005).
+        Index(
+            "ix_documents_in_flight_updated",
+            "updated_at",
+            postgresql_where=text("status IN ('RECEIVED', 'QUEUED', 'EXTRACTING', 'VALIDATING')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

@@ -502,6 +502,25 @@ export function needsStack(
   );
 }
 
+/**
+ * Reports only the scale profile produces (two replicas, Toxiproxy, a
+ * 100k-row volume seed). The merge gate switches to that profile only when an
+ * applicable area reads one of them.
+ */
+export const SCALE_REPORTS: ReadonlySet<string> = new Set([
+  "reports/junit-scale.xml",
+]);
+
+/** True when an applicable area reads a report only the scale profile produces. */
+export function needsScale(
+  policy: RiskPolicy,
+  applicable: Map<string, string[]>,
+): boolean {
+  return neededReports(policy, applicable).some((report) =>
+    SCALE_REPORTS.has(report),
+  );
+}
+
 function summarizeFiles(files: string[]): string {
   const shown = files.slice(0, 3).join(", ");
   return files.length > 3 ? `${shown} (+${files.length - 3} more)` : shown;
@@ -927,18 +946,25 @@ function areaStatus(evidence: EvidenceOutcome[]): AreaStatus {
   return "passed";
 }
 
+// Status markers, the same set as the release scorecard: GitHub Markdown has
+// no colored text, so color comes from emoji. The word always follows the
+// marker, so the table reads the same without color.
+//   🟢 passed  🟠 warning  🔴 blocks  ⚪ not needed for this change
 export function renderMarkdown(report: GateReport): string {
   const icon: Record<AreaResult, string> = {
-    pass: "pass",
-    block: "**BLOCK**",
-    warn: "warn",
-    ignore: "ignored",
+    pass: "🟢 pass",
+    block: "🔴 **BLOCK**",
+    warn: "🟠 warn",
+    ignore: "⚪ ignored",
   };
+  const decisionIcon = report.decision === "PASS" ? "🟢" : "🔴";
   const lines = [
-    `## Merge gate: ${report.decision}`,
+    `## ${decisionIcon} Merge gate: ${report.decision}`,
     "",
     `Mode: ${report.mode === "pr" ? "pull request (areas this change touches)" : "release (every area)"}. ` +
       `Changed files: ${report.changed_files}.`,
+    "",
+    "Legend: 🟢 passed · 🟠 warning, does not block · 🔴 blocks the merge · ⚪ not needed for this change",
     "",
     "| Area | Tier | Status | Result | Why it applies |",
     "| --- | --- | --- | --- | --- |",
@@ -952,7 +978,12 @@ export function renderMarkdown(report: GateReport): string {
   );
   for (const area of sorted) {
     const status = area.status.replace("_", " ");
-    const result = area.waived ? "warn (waived)" : icon[area.result];
+    // An area this change does not touch is not a pass; it was not needed.
+    const result = area.waived
+      ? "🟠 warn (waived)"
+      : area.status === "not_applicable"
+        ? "⚪ not needed"
+        : icon[area.result];
     lines.push(
       `| ${area.name} | ${area.tier} | ${status} | ${result} | ${escapeCell(area.reasons.join("; ") || "-")} |`,
     );

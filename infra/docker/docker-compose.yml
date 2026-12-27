@@ -47,6 +47,13 @@ services:
       DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql+psycopg://securedox:securedox_local_pw@postgres:5432/securedox}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       QUEUE_NAME: ${QUEUE_NAME:-securedox:intake}
+      # Load shedding: 503 + Retry-After once this many jobs are waiting.
+      INTAKE_MAX_BACKLOG: ${INTAKE_MAX_BACKLOG:-5000}
+      INTAKE_RETRY_AFTER_SECONDS: ${INTAKE_RETRY_AFTER_SECONDS:-30}
+      # A request cut off mid-transaction loses its session after this. Longer
+      # than the worker's 15 s: intake writes to storage inside its transaction,
+      # and no request outlives nginx's 60 s proxy_read_timeout anyway.
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${API_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000,http://localhost:8080}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-only-not-a-real-secret}
       AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-securedox-local}
@@ -110,7 +117,12 @@ services:
       # Fault injection only (tests/chaos): makes the mock adapter misread.
       OCR_DEGRADATION_RATE: ${OCR_DEGRADATION_RATE:-0.0}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
-      WORKER_MAX_RETRIES: ${WORKER_MAX_RETRIES:-3}
+      WORKER_MAX_RETRIES: ${WORKER_MAX_RETRIES:-5}
+      # A worker cut off mid-transaction loses its session (and row locks) after this.
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-15000}
+      # Stuck-document gauge (securedox_documents_stuck); the chaos suite shortens both.
+      STUCK_DOCUMENT_AFTER_SECONDS: ${STUCK_DOCUMENT_AFTER_SECONDS:-900}
+      STUCK_CHECK_INTERVAL_SECONDS: ${STUCK_CHECK_INTERVAL_SECONDS:-60}
       METRICS_ENABLED: ${METRICS_ENABLED:-true}
     ports:
       - "9100:9100"
@@ -146,13 +158,18 @@ services:
       context: ../..
       dockerfile: apps/web/Dockerfile
     environment:
+      # Read at container start (infra/docker/web/40-runtime-config.sh), not
+      # baked into the build, so one image serves every environment.
       VITE_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     ports:
       - "3000:3000"
+    # Static files from unprivileged nginx (uid 101); it writes only /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101
     cap_drop: ["ALL"]
     security_opt:
       - no-new-privileges:true
-    init: true
     networks: [frontend, backend]
     depends_on:
       api:
@@ -161,31 +178,57 @@ services:
       test:
         [
           "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:3000/healthz",
         ]
       interval: 10s
       timeout: 3s
       retries: 20
 
   nginx:
-    image: nginx:1.27-alpine
+    # Unprivileged build: runs as uid 101 on port 8080, so it needs no Linux
+    # capabilities. The stock image's root master had to chown its cache dir
+    # at start, which failed under cap_drop ALL and left nginx crash-looping.
+    # Built from infra/docker/nginx/Dockerfile (pinned nginxinc/nginx-
+    # unprivileged plus security fixes) so the image scan covers the edge.
+    build:
+      context: ../..
+      dockerfile: infra/docker/nginx/Dockerfile
+    image: securedox/edge:local
     restart: unless-stopped
+    environment:
+      NGINX_API_RATE: ${NGINX_API_RATE:-10r/s}
+      NGINX_API_BURST: ${NGINX_API_BURST:-30}
+      # The entrypoint writes the container's DNS servers into
+      # NGINX_LOCAL_RESOLVERS, which the template's `resolver` line uses.
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      # envsubst touches only these, never nginx's own $variables.
+      NGINX_ENVSUBST_FILTER: "^NGINX_(API_|LOCAL_RESOLVERS)"
     ports:
-      - "8080:80"
+      - "8080:8080"
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/edge_metrics.js:/etc/nginx/njs/edge_metrics.js:ro
     read_only: true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
-      - /tmp
+      - /tmp:uid=101,gid=101
+      # The template is rendered here at start; the root filesystem stays read-only.
+      - /etc/nginx/conf.d:uid=101,gid=101
     cap_drop: ["ALL"]
-    cap_add: ["NET_BIND_SERVICE"]
     security_opt:
       - no-new-privileges:true
     networks: [frontend, backend]
+    healthcheck:
+      # Without it, `compose up --wait` counted a crash-looping nginx as started.
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     depends_on:
       api:
         condition: service_healthy

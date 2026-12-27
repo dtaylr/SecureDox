@@ -17,10 +17,15 @@ from tests.helpers.correlation import correlation_id
 from tests.helpers.document_factory import document_fixture
 from tests.helpers.retry import wait_until
 
-#: Port 9 (discard) on the worker's own loopback: connection refused at once.
-UNREACHABLE_VENDOR = {"OCR_PROVIDER": "vendor", "OCR_VENDOR_URL": "http://127.0.0.1:9"}
-#: The compose default. Attempts 1..3 fail, then the job is dead-lettered.
+#: Attempts 1..3 fail, then the job is dead-lettered. Pinned below the
+#: production default (5, about 80 s of backoff) so the scenario stays short.
 MAX_ATTEMPTS = 3
+#: Port 9 (discard) on the worker's own loopback: connection refused at once.
+UNREACHABLE_VENDOR = {
+    "OCR_PROVIDER": "vendor",
+    "OCR_VENDOR_URL": "http://127.0.0.1:9",
+    "WORKER_MAX_RETRIES": str(MAX_ATTEMPTS),
+}
 
 
 def test_ocr_vendor_outage_dead_letters_then_replays(acme: ApiClient) -> None:
@@ -29,7 +34,8 @@ def test_ocr_vendor_outage_dead_letters_then_replays(acme: ApiClient) -> None:
         document_id = str(upload["id"])
         assert upload["status"] == "QUEUED"
 
-        # Backoff is 1s then 4s, so the job is parked within seconds.
+        # Backoff is about 1 s then 4 s (+/-50% jitter), so the job is parked
+        # within seconds.
         parked = wait_until(
             lambda: stack.dead_letter_entry(document_id),
             lambda entry: entry is not None,

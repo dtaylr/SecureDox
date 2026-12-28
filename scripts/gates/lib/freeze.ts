@@ -47,6 +47,17 @@ export const PROTECTED: string[] = [
   "tests/performance/k6/**",
   ".pre-commit-config.yaml",
   "Makefile",
+  // Scanners pick these up by name, so adding one can switch a scan off.
+  // None exists today; `check` reports a new one as added.
+  "**/.gitleaks.toml",
+  "**/.gitleaksignore",
+  "**/.semgrepignore",
+  "**/.trivyignore",
+  "**/.trivyignore.yaml",
+  "**/.hadolint.yaml",
+  "**/.hadolint.yml",
+  "**/.checkov.yaml",
+  "**/.checkov.yml",
 ];
 
 /** Only these parts of a file are frozen (the rest changes routinely). */

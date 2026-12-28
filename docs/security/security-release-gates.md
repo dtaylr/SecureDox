@@ -4,16 +4,25 @@ Security gates are release blockers, not informational dashboards.
 
 ## Required Evidence
 
-| Evidence | Source | Blocks On |
-| --- | --- | --- |
-| Secret scan | `reports/gitleaks.sarif` | Any finding |
-| SAST | `reports/semgrep.sarif` | Any ERROR-level blocker |
-| Dependency scan | `reports/trivy-fs.json` | Any critical vulnerability |
-| Container scan | `reports/trivy-images.json` | Any critical vulnerability |
-| SBOM | `security/sbom/securedox-source.cdx.json`, `security/sbom/securedox-source.spdx.json` | Missing file |
-| IDOR tests | `tests/reports/security-playwright-results.json` | Missing/failing IDOR spec |
-| Log redaction tests | `tests/reports/security-playwright-results.json` | Missing/failing redaction spec |
-| Upload validation tests | `tests/reports/security-playwright-results.json` | Missing/failing upload validation spec |
+| Evidence                | Source                                                                                | Blocks On                               |
+| ----------------------- | ------------------------------------------------------------------------------------- | --------------------------------------- |
+| Secret scan             | `reports/gitleaks.sarif`                                                              | Any finding                             |
+| SAST                    | `reports/semgrep.sarif`                                                               | Any ERROR or WARNING finding            |
+| Dependency scan         | `reports/trivy-fs.json`                                                               | Any critical vulnerability              |
+| Container scan          | `reports/trivy-images.json`                                                           | Any critical vulnerability              |
+| SBOM                    | `security/sbom/securedox-source.cdx.json`, `security/sbom/securedox-source.spdx.json` | Missing file, or one that lists nothing |
+| IDOR tests              | `tests/reports/security-playwright-results.json`                                      | Missing/failing IDOR spec               |
+| Log redaction tests     | `tests/reports/security-playwright-results.json`                                      | Missing/failing redaction spec          |
+| Upload validation tests | `tests/reports/security-playwright-results.json`                                      | Missing/failing upload validation spec  |
+
+A report that is missing, empty, unreadable or covers nothing also blocks.
+
+`yarn test:scanners` runs before the scans. It plants a secret, unsafe code and a
+vulnerable package in a throwaway repository and fails if a scanner misses one.
+
+The API refuses to start with a published or short `AUTH_JWT_SECRET` when
+`SECUREDOX_ENV` is `staging` or `production`. Every deployment must set
+`SECUREDOX_ENV`: it defaults to `local`, where the check does not apply.
 
 ## Policy Files
 

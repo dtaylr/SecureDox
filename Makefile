@@ -219,7 +219,9 @@ sast: ## Semgrep static analysis
 .PHONY: sca
 sca: ## Dependency vulnerability scan
 	mkdir -p reports
+	@# comprehensive: the default mode reads only == pins and skips our ~= ones.
 	trivy fs --config security/trivy/trivy.yaml --scanners vuln,license \
+	  --detection-priority comprehensive \
 	  --format json --output reports/trivy-fs.json .
 
 .PHONY: dep-audit

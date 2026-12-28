@@ -324,6 +324,31 @@ describe("pr lane", () => {
     );
   });
 
+  test("a Semgrep error is NO-GO: its level is on the rule, not the finding", () => {
+    const semgrep = JSON.stringify({
+      runs: [
+        {
+          tool: {
+            driver: {
+              rules: [{ id: "r", defaultConfiguration: { level: "error" } }],
+            },
+          },
+          results: [{ ruleId: "r" }],
+        },
+      ],
+    });
+    const run = scorecard({ "reports/semgrep.sarif": semgrep }, [
+      "--lane",
+      "pr",
+      "--no-fail",
+    ]);
+    assert.equal(run.readiness.release_decision, "NO-GO");
+    assert.ok(
+      run.readiness.blockers.includes("1 SAST blocker(s) detected"),
+      run.readiness.blockers.join("\n"),
+    );
+  });
+
   test("a secret finding is NO-GO", () => {
     const run = scorecard({ "reports/gitleaks.sarif": sarif(2) }, [
       "--lane",
@@ -747,6 +772,17 @@ describe("workflow wiring", () => {
       permissions?: Record<string, string>;
       jobs: Record<string, Job>;
     };
+
+  test("the secret scan sees every commit, and the scanners are tested before they scan", () => {
+    const { steps } = workflow("security-gates.yml").jobs["static-security"];
+    const checkout = steps[0] as { uses?: string; with?: object };
+    assert.match(checkout.uses ?? "", /^actions\/checkout@/);
+    assert.deepEqual(checkout.with, { "fetch-depth": 0 });
+    const at = (run: string) => steps.findIndex((step) => step.run === run);
+    assert.ok(at("yarn test:scanners") > 0);
+    assert.ok(at("yarn test:scanners") < at("make secrets"));
+    assert.ok(!steps[at("yarn test:scanners")]["continue-on-error"]);
+  });
 
   test("the advisory release job runs the scorecard in the pr lane", () => {
     const steps =

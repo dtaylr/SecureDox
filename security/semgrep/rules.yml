@@ -30,7 +30,8 @@ rules:
     message: Do not render untrusted HTML in the web app.
     severity: ERROR
     languages: [typescript]
-    pattern: dangerouslySetInnerHTML={...}
+    # The attribute alone is not valid TypeScript, so it never matched.
+    pattern: <$EL ... dangerouslySetInnerHTML={...} ... />
 
   - id: securedox-ts-no-localstorage-token
     message: Do not persist auth tokens in localStorage.

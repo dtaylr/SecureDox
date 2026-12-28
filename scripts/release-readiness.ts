@@ -6,6 +6,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { countSarifFindings } from "./gates/lib/scan-reports.ts";
+import type { Sarif } from "./gates/lib/scan-reports.ts";
 import { loadReleaseThresholds } from "./gates/lib/tier-policy.ts";
 
 // Two lanes read the same evidence and apply the same failure rules:
@@ -1045,20 +1047,9 @@ function readPlanReports(path: string): Set<string> | null {
 }
 
 function countSarifResults(path: string, levels?: string[]): number | null {
-  const sarif = readJson<{
-    runs?: Array<{ results?: Array<{ level?: string }> }>;
-  }>(path);
-  if (!sarif) {
-    // Absent or unparsable. An unparsable report is caught by unreadableScan().
-    return null;
-  }
-  return (
-    sarif.runs
-      ?.flatMap((run) => run.results ?? [])
-      .filter((result) =>
-        levels ? levels.includes((result.level ?? "").toLowerCase()) : true,
-      ).length ?? 0
-  );
+  const sarif = readJson<Sarif>(path);
+  // Null: absent or unparsable. unreadableScan() catches an unparsable report.
+  return sarif ? countSarifFindings(sarif, levels) : null;
 }
 
 function countTrivyCriticals(path: string): number | null {

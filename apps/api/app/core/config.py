@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, PostgresDsn, RedisDsn, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Environment = Literal["local", "ci", "staging", "production"]
 OcrProvider = Literal["mock", "tesseract", "vendor"]
+
+#: Signing keys published in this repository. Anyone can forge a token with one.
+_PUBLIC_JWT_SECRETS = (
+    "local-dev-only-not-a-real-secret",
+    "replace-me-with-a-local-minikube-secret",
+)
+_MIN_JWT_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -24,6 +31,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # Validation errors reach startup logs, and the input holds secrets.
+        hide_input_in_errors=True,
     )
 
     # --- core ---
@@ -115,6 +124,19 @@ class Settings(BaseSettings):
             # list arrives here as a string and has to be parsed explicitly.
             return json.loads(raw)
         return [item.strip() for item in raw.split(",") if item.strip()]
+
+    @model_validator(mode="after")
+    def _require_private_jwt_secret(self) -> Self:
+        """Refuse to start a deployed environment with a guessable signing key."""
+        if self.securedox_env in ("local", "ci"):
+            return self
+        secret = self.auth_jwt_secret.strip()
+        if secret in _PUBLIC_JWT_SECRETS or len(secret) < _MIN_JWT_SECRET_LENGTH:
+            raise ValueError(
+                f"AUTH_JWT_SECRET must be a private value of at least "
+                f"{_MIN_JWT_SECRET_LENGTH} characters when SECUREDOX_ENV={self.securedox_env}"
+            )
+        return self
 
     @property
     def is_production(self) -> bool:

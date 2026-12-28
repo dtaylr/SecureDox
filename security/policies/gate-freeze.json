@@ -33,8 +33,13 @@
     "scripts/security/apply-repo-security-settings.sh": "3dcb2a78477db9c91d82c4fbf59ecce1f6c6b97b984c2c349fa2ca9433f20f7e",
     "scripts/security/install-scanners.sh": "39ce2dc8fa468aa9f6d558662640254c587232a217bca7af95612782b708de2a",
     "scripts/security/merge-trivy-reports.mjs": "3fd0dc420344f501563bf74ed9ee5b7ef44001747185acd9ee3315ce4eaf3f62",
+<<<<<<< Updated upstream
     "security/gitleaks/gitleaks.toml": "96f0287dcdd3dc3bdf29917162a624064c19c6197600769671993a85e3bfac87",
     "security/policies/container-policy.yml": "3a4a53a01c97b92a350d7929c6fe0c572046dfb71be80bcab69c56280bba2933",
+=======
+    "security/gitleaks/gitleaks.toml": "4f3372b07959c6279a5a35833ec4a5e1ff611480ccd4c126f9f7da93569f4cf9",
+    "security/policies/container-policy.yml": "856135a137cca45274ba956c798ec5aba476dc210dc57cb453e00a61a1b2f1a1",
+>>>>>>> Stashed changes
     "security/policies/dependency-policy.yml": "ece6bd5d7907141dcb54c6b90b586d6a0f4c44fe0f892f8a218b5a351d4964a9",
     "security/policies/mcp-test-architect-policy.yml": "6e97a7b0e6bcd894a31bba1755944950ac04a2c56820068d0b16e07149979101",
     "security/policies/release-security-policy.yml": "226a63caf8e1f2403f223ae6f6f8866f45d5c1687b487a2e78476779e481b274",

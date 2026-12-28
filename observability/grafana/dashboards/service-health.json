@@ -17,6 +17,7 @@
       "id": 1,
       "type": "timeseries",
       "title": "HTTP Request Rate",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -31,6 +32,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "API p95 Latency",
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -51,7 +53,7 @@
       },
       "targets": [
         {
-          "expr": "sum(securedox_queue_depth) by (queue)"
+          "expr": "max(securedox_queue_depth) by (queue)"
         }
       ]
     },
@@ -59,6 +61,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Document Processing p95",
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -72,6 +75,7 @@
     {
       "id": 5,
       "title": "Uploads Shed (503 + Retry-After)",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -93,13 +97,14 @@
       },
       "targets": [
         {
-          "expr": "sum(securedox_documents_stuck) by (status)"
+          "expr": "max(securedox_documents_stuck) by (status)"
         }
       ]
     },
     {
       "id": 7,
       "title": "Edge 429s (nginx rate limit)",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",

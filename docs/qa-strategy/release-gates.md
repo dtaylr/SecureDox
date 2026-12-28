@@ -183,17 +183,24 @@ Artifacts are listed at the bottom of a run's Summary page.
 The merge gate, the release lane and the nightly scale run each end with a
 dashboard job (`.github/actions/run-dashboard`). It decides nothing. On the
 run's Summary page it adds the headline numbers, a chart of test time per
-suite, and a link that opens the full page in the browser: slowest tests,
-results per suite, risk areas, and links to the Playwright reports. Playwright's
+suite, and a link that opens the full page in the browser: service metrics,
+slowest tests, results per suite, risk areas, and links to the Playwright
+reports. Playwright's
 own charts are on its Speedboard tab (the stopwatch icon).
 
 - Links need a GitHub sign-in and expire after 30 days. They follow the
   repository's visibility: anyone signed in can open them on a public
   repository, only people with access on a private one.
+- Service metrics are what Prometheus recorded while the tests ran: request
+  rate, latency, queue depth, access denials, audit events and alerts. A gap in
+  a line is a service that was down, which the chaos scenarios cause. The data
+  is `reports/metrics.json`, in the run's zipped evidence artifact.
 - Traces and screenshots of failed browser tests are only in the zipped
   `merge-gate-evidence` artifact.
 - Locally: `node --experimental-strip-types scripts/reporting/build-dashboard.ts`
-  writes `reports/dashboard/index.html` from the reports you already have.
+  writes `reports/dashboard/index.html` from the reports you already have. With
+  the stack up, run `python3 scripts/reporting/export-metrics.py` first to
+  include its metrics.
 
 The scorecard reads its thresholds from `release_thresholds` in
 `security/policies/risk-model.yml`. A `GATE_*` environment variable still

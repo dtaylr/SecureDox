@@ -11,7 +11,8 @@
 //
 // Writes, in the output folder:
 //   index.html     self-contained page (no network requests): headline numbers,
-//                  time per suite, slowest tests, results and risk areas
+//                  service metrics, time per suite, slowest tests, results and
+//                  risk areas
 //   summary.md     the same headline as Markdown with a Mermaid chart, for
 //                  $GITHUB_STEP_SUMMARY, where GitHub draws it on the run page
 //   playwright/*   copies of the Playwright HTML reports that exist, linked
@@ -32,6 +33,12 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  METRICS_SCRIPT,
+  METRICS_STYLE,
+  renderMetrics,
+  type Metrics,
+} from "./metrics-charts.ts";
 
 export type Case = {
   name: string;
@@ -56,6 +63,7 @@ export type Dashboard = {
   tiles: Tile[];
   areas: AreaRow[];
   decision: string | null;
+  metrics: Metrics | null;
   unreadable: string[];
 };
 
@@ -242,6 +250,7 @@ export function collect(root: string): Dashboard {
         status: String(area.status),
         result: String(area.result),
       })),
+    metrics: readJson("reports/metrics.json") as Metrics | null,
     decision: typeof gate?.decision === "string" ? gate.decision : null,
     unreadable,
   };
@@ -340,6 +349,14 @@ export function renderHtml(
       ),
     );
   }
+  parts.push(
+    section(
+      "Service metrics",
+      data.metrics
+        ? renderMetrics(data.metrics)
+        : "<p>Not collected in this run.</p>",
+    ),
+  );
   if (data.suites.length > 0) {
     parts.push(
       section(
@@ -392,10 +409,10 @@ export function renderHtml(
       : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(options.title)}</title><style>${STYLE}</style></head>
+<title>${escapeHtml(options.title)}</title><style>${STYLE}${METRICS_STYLE}</style></head>
 <body><main><h1>${escapeHtml(options.title)}</h1><p>Built ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.${link}</p>
 ${parts.join("\n")}
-</main></body></html>
+</main><script>${METRICS_SCRIPT}</script></body></html>
 `;
 }
 

@@ -1,5 +1,6 @@
 global:
-  scrape_interval: 10s
+  # Short, because a pull request's test run lasts under a minute.
+  scrape_interval: 5s
   evaluation_interval: 10s
 
 rule_files:
@@ -8,10 +9,15 @@ rule_files:
 scrape_configs:
   - job_name: securedox-api
     metrics_path: /metrics
-    static_configs:
-      - targets: ["api:8000"]
-        labels:
-          service_name: securedox-api
+    # DNS, so every replica is scraped when the scale profile runs two.
+    dns_sd_configs:
+      - names: [api]
+        type: A
+        port: 8000
+        refresh_interval: 5s
+    relabel_configs:
+      - target_label: service_name
+        replacement: securedox-api
 
   - job_name: securedox-edge
     # 429s nginx answers itself (edge_metrics.js); they never reach the API.
@@ -23,7 +29,11 @@ scrape_configs:
 
   - job_name: securedox-worker
     metrics_path: /metrics
-    static_configs:
-      - targets: ["worker:9100"]
-        labels:
-          service_name: securedox-worker
+    dns_sd_configs:
+      - names: [worker]
+        type: A
+        port: 9100
+        refresh_interval: 5s
+    relabel_configs:
+      - target_label: service_name
+        replacement: securedox-worker

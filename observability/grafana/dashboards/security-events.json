@@ -11,6 +11,7 @@
       "id": 1,
       "type": "timeseries",
       "title": "Access Denied",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [{ "expr": "sum(rate(security_access_denied_total[5m])) by (reason)" }]
     },
@@ -18,6 +19,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Upload Rejections",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [{ "expr": "sum(rate(upload_rejections_total[5m])) by (reason)" }]
     },
@@ -25,6 +27,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Rate Limits",
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [{ "expr": "sum(rate(rate_limit_triggered_total[5m])) by (route)" }]
     },
@@ -32,6 +35,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Audit Events",
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [{ "expr": "sum(rate(securedox_audit_events_total[5m])) by (action)" }]
     }

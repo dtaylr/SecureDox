@@ -167,6 +167,9 @@ jobs:
         run: |
           docker compose -f infra/docker/docker-compose.yml --env-file .env \
             up -d --build --wait postgres redis api worker web nginx
+          # For the dashboard's charts only, so a failed start is a warning.
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d prometheus || echo "::warning::Prometheus did not start"
           make migrate
           make seed
 
@@ -205,6 +208,12 @@ jobs:
           run_suite reports/performance-summary.json ./scripts/run-performance.sh smoke
           run_suite reports/junit-edge.xml env SECUREDOX_EDGE=1 .venv/bin/python -m pytest tests/scale/test_edge.py -v --junitxml=reports/junit-edge.xml
           exit "$status"
+
+      # Before the stack stops: Prometheus loses its data then. Feeds the run
+      # dashboard's charts; it only warns when there is nothing to export.
+      - name: Export service metrics
+        if: always()
+        run: python3 scripts/reporting/export-metrics.py
 
       - name: Capture stack logs
         if: always()

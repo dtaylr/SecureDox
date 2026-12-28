@@ -168,6 +168,9 @@ jobs:
         run: |
           docker compose -f infra/docker/docker-compose.yml --env-file .env \
             up -d --build --wait postgres redis api worker web nginx
+          # For the dashboard's charts only, so a failed start is a warning.
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d prometheus || echo "::warning::Prometheus did not start"
           make migrate
           make seed
 
@@ -221,6 +224,12 @@ jobs:
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f infra/docker/docker-compose.yml --env-file .env logs --tail=200
+
+      # Before the stack stops: Prometheus loses its data then. Feeds the run
+      # dashboard's charts; it only warns when there is nothing to export.
+      - name: Export service metrics
+        if: always()
+        run: python3 scripts/reporting/export-metrics.py
 
       - name: Stop stack
         if: always()

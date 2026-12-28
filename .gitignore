@@ -20,8 +20,15 @@ out/
 
 # secrets & local env
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+env.local
+*credentials*.json
+service-account*.json
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
 *.pem
 *.key
 !fixtures/**/*.key

@@ -25,7 +25,7 @@ structlog~=24.4.0
 prometheus-client~=0.21.1
 
 # Multipart upload parsing (required by FastAPI's UploadFile)
-python-multipart~=0.0.20
+python-multipart~=0.0.31
 
 # Local workspace packages, installed with `pip install -e` by `make venv`.
 # Listed here as a reminder of the dependency, not resolved from an index:

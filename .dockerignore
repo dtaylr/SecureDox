@@ -2,6 +2,9 @@ node_modules
 # Any depth: a host apps/web/node_modules must never overwrite the image's own.
 **/node_modules
 .venv
+# Local secrets must not be copied into an image layer.
+**/.env
+**/.env.*
 .git
 .next
 dist

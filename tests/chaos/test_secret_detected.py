@@ -28,7 +28,7 @@ import pytest
 
 from tests.chaos.stack import ROOT, run_node
 
-#: Keep in step with GITLEAKS_VERSION in security-gates.yml and release-gates.yml.
+#: Keep in step with the version in scripts/security/install-scanners.sh.
 GITLEAKS_IMAGE = "ghcr.io/gitleaks/gitleaks:v8.30.1"
 CONFIG = ROOT / "security/gitleaks/gitleaks.toml"
 
@@ -65,20 +65,30 @@ def _scan(content: str, report_format: str = "json") -> tuple[int, str]:
     return result.returncode, result.stdout
 
 
-def _throwaway_token() -> str:
-    alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(40))
+def _throwaway_token(length: int = 40, alphabet: str = string.ascii_letters + string.digits) -> str:
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def test_secret_scanner_flags_a_planted_token() -> None:
     code, report = _scan('API_TIMEOUT_SECONDS = "30"\n')
     assert (code, json.loads(report)) == (0, [])
 
-    code, report = _scan(f'api_key = "{_throwaway_token()}"\n')
-    findings: list[dict[str, Any]] = json.loads(report)
-    assert code == 1
-    assert [f["RuleID"] for f in findings] == ["generic-api-key"]
-    assert all(f["Secret"] == "REDACTED" for f in findings)
+    # The first two come from our own rules, the rest from gitleaks' built-in
+    # ones, so losing either set fails here.
+    base32 = string.ascii_uppercase + "234567"
+    planted = {
+        "securedox-api-key-assignment": f'api_key = "{_throwaway_token()}"\n',
+        "securedox-private-key-header": "-----BEGIN RSA " + "PRIVATE KEY-----\n",
+        "github-pat": f'value = "ghp_{_throwaway_token(36)}"\n',
+        "aws-access-token": f'value = "AKIA{_throwaway_token(16, base32)}"\n',
+        "stripe-access-token": f'value = "sk_live_{_throwaway_token(24)}"\n',
+    }
+    for rule, line in planted.items():
+        code, report = _scan(line)
+        findings: list[dict[str, Any]] = json.loads(report)
+        assert code == 1, f"{rule} missed its planted secret"
+        assert rule in [f["RuleID"] for f in findings]
+        assert all(f["Secret"] == "REDACTED" for f in findings)
 
 
 @pytest.mark.parametrize(("planted", "expected"), [(False, 0), (True, 1)])
@@ -87,7 +97,8 @@ def test_release_scorecard_counts_the_finding_as_a_security_failure(
 ) -> None:
     # The SecretDetectedInCi alert reads release_gate_failures_total{gate="security"},
     # which the scorecard writes from the gitleaks SARIF report.
-    line = f'api_key = "{_throwaway_token()}"\n' if planted else 'TIMEOUT = "30"\n'
+    # A GitHub token matches exactly one rule, so it counts as one finding.
+    line = f'value = "ghp_{_throwaway_token(36)}"\n' if planted else 'TIMEOUT = "30"\n'
     _, sarif = _scan(line, report_format="sarif")
     (empty_checkout / "reports/gitleaks.sarif").write_text(sarif)
 

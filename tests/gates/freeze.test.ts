@@ -273,6 +273,24 @@ describe("CLI", () => {
     assert.match(result.stderr, /lost evidence: .*test_logout/);
   });
 
+  test("a new scanner ignore or config file fails check, in any folder", () => {
+    const dir = repo();
+    run(dir, "update");
+    const files = [
+      ".gitleaksignore",
+      ".semgrepignore",
+      ".trivyignore",
+      "apps/.semgrepignore",
+      ".checkov.yaml",
+    ];
+    for (const file of files) writeFileSync(join(dir, file), "apps/\n");
+    const result = run(dir, "check");
+    assert.equal(result.status, 1);
+    for (const file of files) {
+      assert.ok(result.stderr.includes(`added    ${file}\n`), result.stderr);
+    }
+  });
+
   test("update refuses a weakening without an approval, and records one with it", () => {
     const dir = repo();
     run(dir, "update");

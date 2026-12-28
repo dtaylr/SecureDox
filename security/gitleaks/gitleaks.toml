@@ -39,3 +39,12 @@ id = "securedox-private-key-header"
 description = "Private key material"
 regex = '''-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----'''
 tags = ["key", "private"]
+
+# The built-in rules do not cover this. Placeholders such as ${DB_PASSWORD},
+# {password} and <password> do not match.
+[[rules]]
+id = "securedox-connection-string-password"
+description = "Password inside a connection URL"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql)(?:\+[a-z0-9]+)?://[^\s:/@"'`]*:([^\s@/"'`${}<>*]{6,})@'''
+secretGroup = 1
+tags = ["password", "url"]

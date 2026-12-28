@@ -121,6 +121,32 @@ describe("scanners catch what is planted", { concurrency: true }, () => {
     assert.match(run.report, /"ruleId": "github-pat"/);
   });
 
+  test("secrets: a password in a connection URL is caught, a placeholder is not", async () => {
+    const url = (password: string) =>
+      `DB = "postgresql+asyncpg://admin:${password}@db.example.com/app"\n`;
+    const report = "reports/gitleaks.sarif";
+    const [safe, unsafe] = await Promise.all([
+      make(repo({ "app.py": url("${DB_PASSWORD}") }), "secrets", report),
+      make(
+        repo({ "app.py": url(`pw${randomInt(1e9, 1e10)}`) }),
+        "secrets",
+        report,
+      ),
+    ]);
+    assert.equal(safe.status, 0, safe.log);
+    assert.notEqual(unsafe.status, 0, unsafe.log);
+    assert.match(unsafe.report, /securedox-connection-string-password/);
+  });
+
+  test("secrets: an inline allow comment does not hide a token", async () => {
+    const run = await make(
+      repo({ "app.py": token().replace("\n", "  # gitleaks:allow\n") }),
+      "secrets",
+      "reports/gitleaks.sarif",
+    );
+    assert.notEqual(run.status, 0, run.log);
+  });
+
   test("sast: safe code passes, unsafe HTML is caught", async () => {
     const page = (props: string) =>
       `export const A = ({ h }: { h: string }) => <div ${props} />;\n`;
@@ -146,6 +172,35 @@ describe("scanners catch what is planted", { concurrency: true }, () => {
       ),
       unsafe.report.slice(-2000),
     );
+  });
+
+  test("sast: SQL built from strings is caught despite nosemgrep, bound parameters pass", async () => {
+    const report = "reports/semgrep.sarif";
+    const query = (call: string) =>
+      `from sqlalchemy import text\n\n\ndef find(db, name):\n    ${call}\n`;
+    const [safe, unsafe] = await Promise.all([
+      make(
+        repo({
+          "app.py": query(
+            'db.execute(text("select 1 from u where n = :n"), {"n": name})',
+          ),
+        }),
+        "sast",
+        report,
+      ),
+      make(
+        repo({
+          "app.py": query(
+            "db.execute(text(f\"select 1 from u where n = '{name}'\"))  # nosemgrep",
+          ),
+        }),
+        "sast",
+        report,
+      ),
+    ]);
+    assert.equal(safe.status, 0, safe.log);
+    assert.notEqual(unsafe.status, 0, unsafe.log);
+    assert.match(unsafe.report, /securedox-no-string-built-sql/);
   });
 
   test("sca: a vulnerable package is caught with a ~= pin", async () => {

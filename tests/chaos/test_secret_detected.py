@@ -28,7 +28,7 @@ import pytest
 
 from tests.chaos.stack import ROOT, run_node
 
-#: Keep in step with GITLEAKS_VERSION in security-gates.yml and release-gates.yml.
+#: Keep in step with the version in scripts/security/install-scanners.sh.
 GITLEAKS_IMAGE = "ghcr.io/gitleaks/gitleaks:v8.30.1"
 CONFIG = ROOT / "security/gitleaks/gitleaks.toml"
 

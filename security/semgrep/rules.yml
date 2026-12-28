@@ -13,6 +13,26 @@ rules:
     languages: [python]
     pattern: subprocess.$FUNC(..., shell=True, ...)
 
+  - id: securedox-no-string-built-sql
+    message: Pass values as bound parameters; do not build SQL from strings.
+    severity: ERROR
+    languages: [python]
+    mode: taint
+    pattern-sources:
+      - pattern: f"...{$X}..."
+      - pattern: '"..." % $X'
+      - pattern: '"...".format(...)'
+      - pattern: '"..." + $X'
+      - pattern: '$X + "..."'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: text($SQL, ...)
+              - pattern: $M.text($SQL, ...)
+              - pattern: $DB.execute($SQL, ...)
+              - pattern: $DB.exec_driver_sql($SQL, ...)
+          - focus-metavariable: $SQL
+
   - id: securedox-fastapi-no-inline-secret-default
     message: Do not introduce production secrets as settings defaults.
     severity: WARNING

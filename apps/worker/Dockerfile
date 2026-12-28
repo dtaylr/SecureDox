@@ -38,4 +38,7 @@ EXPOSE 9100
 
 USER securedox
 
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=20 \
+  CMD ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9100), 2).close()"]
+
 CMD ["python", "-m", "worker.main"]

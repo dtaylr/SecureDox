@@ -209,12 +209,16 @@ test-capacity: ## Upload throughput ceiling on the scale profile -> reports/capa
 .PHONY: security
 security: secrets sast sca dep-audit sbom dockerfile-lint ## Static security suite (no running app required)
 
+# These scans ignore inline comments that silence a finding (nosemgrep,
+# gitleaks:allow, hadolint ignore). To accept a finding, change the scanner's
+# locked config, where the exception is reviewed.
+
 .PHONY: sast
 sast: ## Semgrep static analysis
 	mkdir -p reports
 	mkdir -p /tmp/securedox-semgrep-config /tmp/securedox-semgrep-cache
 	XDG_CONFIG_HOME=/tmp/securedox-semgrep-config XDG_CACHE_HOME=/tmp/securedox-semgrep-cache SEMGREP_LOG_FILE=/tmp/securedox-semgrep.log SSL_CERT_FILE=$$($(PY) -c 'import certifi; print(certifi.where())') semgrep scan --config security/semgrep/rules.yml --config p/owasp-top-ten \
-	  --sarif --output reports/semgrep.sarif --error
+	  --disable-nosem --sarif --output reports/semgrep.sarif --error
 
 .PHONY: sca
 sca: ## Dependency vulnerability scan
@@ -231,7 +235,7 @@ dep-audit: ## npm/yarn/OSV dependency audit
 .PHONY: secrets
 secrets: ## Secret scanning
 	mkdir -p reports
-	gitleaks detect --config security/gitleaks/gitleaks.toml \
+	gitleaks detect --config security/gitleaks/gitleaks.toml --ignore-gitleaks-allow \
 	  --report-format sarif --report-path reports/gitleaks.sarif
 
 .PHONY: sbom
@@ -271,7 +275,7 @@ kube-validate: ## Kubernetes client-side manifest validation
 
 .PHONY: dockerfile-lint
 dockerfile-lint: ## Lint Dockerfiles with Hadolint
-	hadolint apps/api/Dockerfile apps/worker/Dockerfile apps/web/Dockerfile
+	hadolint --disable-ignore-pragma apps/api/Dockerfile apps/worker/Dockerfile apps/web/Dockerfile infra/docker/nginx/Dockerfile
 
 .PHONY: image-scan
 image-scan: ## Scan built container images

@@ -19,3 +19,4 @@ dockerfiles:
     - apps/api/Dockerfile
     - apps/worker/Dockerfile
     - apps/web/Dockerfile
+    - infra/docker/nginx/Dockerfile

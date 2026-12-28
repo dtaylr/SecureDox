@@ -117,34 +117,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install scanner CLIs
-        env:
-          # Keep in step with security-gates.yml: the release scorecard reads
-          # the same reports, so the two workflows must run the same scanners.
-          GITLEAKS_VERSION: "8.30.1"
-          SYFT_VERSION: "v1.51.0"
-          TRIVY_VERSION: "v0.70.0"
-          SEMGREP_VERSION: "1.172.0"
         run: |
-          set -euo pipefail
-          # make sast invokes a bare `semgrep`, so it must be on PATH, exactly
-          # as security-gates.yml installs it. Installing it only into .venv
-          # left it off PATH and the step died with "semgrep: command not
-          # found" (exit 127).
           python -m pip install --upgrade pip
-          python -m pip install "semgrep==${SEMGREP_VERSION}"
-          # gitleaks removed install.sh from the repo; master/ and main/ both
-          # 404. Fetch the pinned release tarball instead.
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
-          chmod +x /usr/local/bin/gitleaks
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh -o /tmp/install-syft.sh
-          sh /tmp/install-syft.sh -b /usr/local/bin "${SYFT_VERSION}"
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh -o /tmp/install-trivy.sh
-          sh /tmp/install-trivy.sh -b /usr/local/bin "${TRIVY_VERSION}"
-          gitleaks version
-          syft version
-          trivy --version
-          semgrep --version
+          ./scripts/security/install-scanners.sh gitleaks syft trivy semgrep
 
       - name: Install dependencies
         run: |

@@ -24,6 +24,11 @@ The API refuses to start with a published or short `AUTH_JWT_SECRET` when
 `SECUREDOX_ENV` is `staging` or `production`. Every deployment must set
 `SECUREDOX_ENV`: it defaults to `local`, where the check does not apply.
 
+Inline comments that silence a finding (`nosemgrep`, `gitleaks:allow`,
+`hadolint ignore`) have no effect on these scans. To accept a finding, change the
+scanner's locked config. The scans also run daily, so a new vulnerability does not
+wait for the next pull request.
+
 ## Policy Files
 
 - `security/policies/dependency-policy.yml`

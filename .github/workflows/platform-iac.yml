@@ -34,8 +34,7 @@ jobs:
           # without pytest-asyncio) and the deps tests/conftest.py imports.
           python -m pip install -r tests/requirements.txt
           ansible-galaxy collection install -r infra/ansible/requirements.yml
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh -o /tmp/install-trivy.sh
-          sh /tmp/install-trivy.sh -b /usr/local/bin
+          ./scripts/security/install-scanners.sh trivy
 
       - name: Terraform format and validate
         run: |

@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Daily, because a vulnerability can be published against code that has not
+  # changed. GitHub emails whoever last edited this schedule when it fails.
+  schedule:
+    - cron: "41 6 * * *" # 06:41 UTC, after scale-nightly
   workflow_dispatch:
 
 permissions:
@@ -30,38 +34,10 @@ jobs:
           node-version: "24"
 
       - name: Install scanner CLIs
-        env:
-          # Pinned to the versions the gate thresholds were validated against.
-          # A floating scanner can add findings overnight and fail the gate on
-          # an unrelated commit, which is indistinguishable from a real
-          # regression. Bumping these is a deliberate, reviewable change.
-          GITLEAKS_VERSION: "8.30.1"
-          SYFT_VERSION: "v1.51.0"
-          TRIVY_VERSION: "v0.70.0"
-          SEMGREP_VERSION: "1.172.0"
         run: |
-          set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install pre-commit "semgrep==${SEMGREP_VERSION}"
-          # gitleaks no longer ships install.sh — both master/ and main/ return
-          # 404, so the previous curl aborted this step before any scanner was
-          # installed. Take the release tarball directly.
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
-          chmod +x /usr/local/bin/gitleaks
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh -o /tmp/install-syft.sh
-          sh /tmp/install-syft.sh -b /usr/local/bin "${SYFT_VERSION}"
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh -o /tmp/install-trivy.sh
-          sh /tmp/install-trivy.sh -b /usr/local/bin "${TRIVY_VERSION}"
-          wget -qO /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64
-          chmod +x /usr/local/bin/hadolint
-          # Fail here, with a readable version list, rather than midway through
-          # a scan step if any installer silently produced nothing.
-          gitleaks version
-          syft version
-          trivy --version
-          semgrep --version
-          hadolint --version
+          python -m pip install pre-commit
+          ./scripts/security/install-scanners.sh gitleaks syft trivy hadolint semgrep
 
       - name: Install project dependencies
         run: |
@@ -139,15 +115,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Trivy
-        env:
-          # Same pin as static-security, so both jobs judge CRITICAL findings
-          # with the same vulnerability database schema and scanner behaviour.
-          TRIVY_VERSION: "v0.70.0"
-        run: |
-          set -euo pipefail
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh -o /tmp/install-trivy.sh
-          sh /tmp/install-trivy.sh -b /usr/local/bin "${TRIVY_VERSION}"
-          trivy --version
+        run: ./scripts/security/install-scanners.sh trivy
 
       - name: Prepare env
         run: cp .env.example .env

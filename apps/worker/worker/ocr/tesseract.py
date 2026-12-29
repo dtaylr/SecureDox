@@ -59,6 +59,11 @@ _FIELD_LABELS: Final[dict[DocumentType, dict[str, tuple[str, ...]]]] = {
 _MIN_WORD_CONFIDENCE: Final = 30.0
 
 
+#: The TSV columns that together identify one line of text.
+_LINE_KEY: Final = ("page_num", "block_num", "par_num", "line_num")
+_LINE_BREAK: Final = ("\n", -1.0)
+
+
 class TesseractOcrAdapter(OcrAdapter):
     name = "tesseract"
 
@@ -83,9 +88,10 @@ class TesseractOcrAdapter(OcrAdapter):
         fields: dict[str, str | None] = {}
         confidences: dict[str, float] = {}
         labels = _FIELD_LABELS[request.document_type]
+        every_label = tuple(label for names in labels.values() for label in names)
 
         for rule in RULE_CATALOGUE[request.document_type]:
-            value = self._find_labelled_value(text, labels.get(rule.field_name, ()))
+            value = self._find_labelled_value(text, labels.get(rule.field_name, ()), every_label)
             fields[rule.field_name] = value
             # Per-field confidence is the page mean discounted when the value
             # is absent — honest rather than precise, and flagged as such.
@@ -104,7 +110,11 @@ class TesseractOcrAdapter(OcrAdapter):
         )
 
     def _run_tesseract(self, content: bytes, mime_type: str) -> list[tuple[str, float]]:
-        """Run the local Tesseract binary and return (word, confidence) pairs."""
+        """Run the local Tesseract binary and return (word, confidence) pairs.
+
+        A line break is a pair of its own, `_LINE_BREAK`: without it a value
+        runs on into the next line's field.
+        """
         executable = shutil.which("tesseract")
         if executable is None:
             raise OcrError(
@@ -140,9 +150,16 @@ class TesseractOcrAdapter(OcrAdapter):
                 temp_path.unlink(missing_ok=True)
 
         words: list[tuple[str, float]] = []
-        for row in csv.DictReader(result.stdout.splitlines(), delimiter="\t"):
+        line: tuple[str | None, ...] | None = None
+        # Tesseract does not quote, so a scanned quotation mark is only a character.
+        rows = csv.DictReader(result.stdout.split("\n"), delimiter="\t", quoting=csv.QUOTE_NONE)
+        for row in rows:
             cleaned = str(row.get("text", "")).strip()
             if cleaned:
+                this_line = tuple(row.get(part) for part in _LINE_KEY)
+                if line is not None and this_line != line:
+                    words.append(_LINE_BREAK)
+                line = this_line
                 try:
                     confidence = float(row.get("conf", "-1"))
                 except (TypeError, ValueError):
@@ -151,11 +168,20 @@ class TesseractOcrAdapter(OcrAdapter):
         return words
 
     @staticmethod
-    def _find_labelled_value(text: str, labels: tuple[str, ...]) -> str | None:
-        """Take the text following a known label, up to the next label break."""
+    def _find_labelled_value(
+        text: str, labels: tuple[str, ...], every_label: tuple[str, ...] = ()
+    ) -> str | None:
+        """Take the text following a known label, up to the end of its line or
+        to the next label on the same line.
+
+        Stopping there matters: a name that runs on into the SSN beside it is
+        stored in a field that nothing masks.
+        """
+        next_label = "|".join(re.escape(name) for name in every_label) or r"(?!)"
         for label in labels:
             pattern = re.compile(
-                rf"{re.escape(label)}\s*[:\-]?\s*(.+?)(?=\s{{2,}}|$|\n)",
+                rf"{re.escape(label)}[ \t]*[:\-]?[ \t]*"
+                rf"(.+?)(?=\s{{2,}}|$|\n|\s(?:{next_label})[ \t]*:)",
                 re.IGNORECASE,
             )
             if match := pattern.search(text):

@@ -50,11 +50,12 @@ class Cursor:
         try:
             padded = raw + "=" * (-len(raw) % 4)
             data = json.loads(base64.urlsafe_b64decode(padded))
-            return cls(
-                created_at=datetime.fromisoformat(data["ts"]),
-                document_id=uuid.UUID(data["id"]),
-            )
-        except (ValueError, KeyError, TypeError, binascii.Error) as exc:
+            created_at = datetime.fromisoformat(data["ts"])
+            if created_at.tzinfo is None:
+                # Not one of ours, and the database cannot compare it.
+                raise ValueError("cursor timestamp has no timezone")
+            return cls(created_at=created_at, document_id=uuid.UUID(data["id"]))
+        except (ValueError, KeyError, TypeError, AttributeError, binascii.Error) as exc:
             # A malformed cursor is a client bug, not a server error — and it
             # must not surface a decode traceback.
             raise ValidationError("Invalid pagination cursor.") from exc

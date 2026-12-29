@@ -57,8 +57,14 @@ ALLOWED_TRANSITIONS: dict[DocumentStatus, frozenset[DocumentStatus]] = {
     DocumentStatus.RECEIVED: frozenset(
         {DocumentStatus.QUEUED, DocumentStatus.QUARANTINED, DocumentStatus.FAILED}
     ),
-    DocumentStatus.QUEUED: frozenset({DocumentStatus.EXTRACTING, DocumentStatus.FAILED}),
-    DocumentStatus.EXTRACTING: frozenset({DocumentStatus.VALIDATING, DocumentStatus.FAILED}),
+    # The worker checks the stored bytes before every extraction, first run or
+    # redelivery, so tampering is found in either of these two states.
+    DocumentStatus.QUEUED: frozenset(
+        {DocumentStatus.EXTRACTING, DocumentStatus.QUARANTINED, DocumentStatus.FAILED}
+    ),
+    DocumentStatus.EXTRACTING: frozenset(
+        {DocumentStatus.VALIDATING, DocumentStatus.QUARANTINED, DocumentStatus.FAILED}
+    ),
     DocumentStatus.VALIDATING: frozenset(
         {
             DocumentStatus.REVIEW_REQUIRED,

@@ -152,3 +152,21 @@ def test_digits_of_another_script_are_not_an_ssn() -> None:
     }
 
     assert "LOAN-002" in [o.rule_id for o in evaluate(DocumentType.LOAN, values).failures]
+
+
+@pytest.mark.parametrize(
+    ("email", "accepted"),
+    [
+        ("priya.nair@example.com", True),
+        ("priya.nair@example.COM", True),
+        ("Priya.Nair@Example.Com", True),
+        ("priya.nair@example", False),
+        ("priya.nair@example.C0M", False),
+        ("priya nair@example.COM", False),
+    ],
+)
+def test_the_case_of_an_email_domain_does_not_matter(email: str, accepted: bool) -> None:
+    """Domain names are not case-sensitive; scanned forms are often in capitals."""
+    outcomes = evaluate(DocumentType.ONBOARDING, {"email": email}).outcomes
+
+    assert [o.passed for o in outcomes if o.field_name == "email"] == [accepted]

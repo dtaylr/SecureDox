@@ -36,11 +36,11 @@ class Cursor:
     """
 
     created_at: datetime
-    document_id: uuid.UUID
+    row_id: uuid.UUID
 
     def encode(self) -> str:
         payload = json.dumps(
-            {"ts": self.created_at.isoformat(), "id": str(self.document_id)},
+            {"ts": self.created_at.isoformat(), "id": str(self.row_id)},
             separators=(",", ":"),
         )
         return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
@@ -54,7 +54,7 @@ class Cursor:
             if created_at.tzinfo is None:
                 # Not one of ours, and the database cannot compare it.
                 raise ValueError("cursor timestamp has no timezone")
-            return cls(created_at=created_at, document_id=uuid.UUID(data["id"]))
+            return cls(created_at=created_at, row_id=uuid.UUID(data["id"]))
         except (ValueError, KeyError, TypeError, AttributeError, binascii.Error) as exc:
             # A malformed cursor is a client bug, not a server error — and it
             # must not surface a decode traceback.
@@ -138,7 +138,7 @@ class DocumentRepository:
                     Document.created_at < cursor.created_at,
                     and_(
                         Document.created_at == cursor.created_at,
-                        Document.id < cursor.document_id,
+                        Document.id < cursor.row_id,
                     ),
                 )
             )
@@ -147,7 +147,7 @@ class DocumentRepository:
         has_more = len(rows) > limit
         page = rows[:limit]
         next_cursor = (
-            Cursor(created_at=page[-1].created_at, document_id=page[-1].id)
+            Cursor(created_at=page[-1].created_at, row_id=page[-1].id)
             if has_more and page
             else None
         )

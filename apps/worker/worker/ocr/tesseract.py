@@ -1,8 +1,9 @@
 """Local Tesseract adapter.
 
 Real OCR against a local binary — no network, no vendor account. Tesseract
-returns word-level confidences, which this adapter aggregates into the
-per-field confidences the pipeline expects.
+returns word-level confidences; a field gets the lowest one among its words, so
+one doubtful word sends the document to a reviewer. The word itself is kept:
+dropping it would store a shortened value that looks complete.
 
 Field extraction is regex-over-full-text rather than layout-aware, which is a
 genuine limitation: it works on the fixture set's labelled forms and would need
@@ -53,12 +54,6 @@ _FIELD_LABELS: Final[dict[DocumentType, dict[str, tuple[str, ...]]]] = {
     },
 }
 
-#: Word-level confidence below this is treated as no read at all — Tesseract
-#: emits -1 and single-digit scores for noise, and letting those through would
-#: fabricate field values out of page artefacts.
-_MIN_WORD_CONFIDENCE: Final = 30.0
-
-
 #: The TSV columns that together identify one line of text.
 _LINE_KEY: Final = ("page_num", "block_num", "par_num", "line_num")
 _LINE_BREAK: Final = ("\n", -1.0)
@@ -83,7 +78,6 @@ class TesseractOcrAdapter(OcrAdapter):
             raise OcrTimeoutError(f"Tesseract exceeded {self._timeout}s.") from exc
 
         text = " ".join(word for word, _ in words)
-        page_confidence = self._mean([c for _, c in words if c >= _MIN_WORD_CONFIDENCE])
 
         fields: dict[str, str | None] = {}
         confidences: dict[str, float] = {}
@@ -91,11 +85,9 @@ class TesseractOcrAdapter(OcrAdapter):
         every_label = tuple(label for names in labels.values() for label in names)
 
         for rule in RULE_CATALOGUE[request.document_type]:
-            value = self._find_labelled_value(text, labels.get(rule.field_name, ()), every_label)
-            fields[rule.field_name] = value
-            # Per-field confidence is the page mean discounted when the value
-            # is absent — honest rather than precise, and flagged as such.
-            confidences[rule.field_name] = page_confidence if value else 0.0
+            found = self._find_labelled_value(text, labels.get(rule.field_name, ()), every_label)
+            fields[rule.field_name] = found[0] if found else None
+            confidences[rule.field_name] = self._lowest(words, *found[1]) if found else 0.0
 
         return ExtractionResult(
             document_id=request.document_id,
@@ -104,8 +96,8 @@ class TesseractOcrAdapter(OcrAdapter):
             confidences=confidences,
             page_count=1,
             duration_ms=0,
-            # Tesseract's field confidences are page-level approximations, so
-            # downstream consumers are told not to over-trust them.
+            # Fields are found by their labels, not by the layout, so downstream
+            # consumers are told not to over-trust them.
             degraded=True,
         )
 
@@ -170,9 +162,9 @@ class TesseractOcrAdapter(OcrAdapter):
     @staticmethod
     def _find_labelled_value(
         text: str, labels: tuple[str, ...], every_label: tuple[str, ...] = ()
-    ) -> str | None:
+    ) -> tuple[str, tuple[int, int]] | None:
         """Take the text following a known label, up to the end of its line or
-        to the next label on the same line.
+        to the next label on the same line, and where in `text` it stands.
 
         Stopping there matters: a name that runs on into the SSN beside it is
         stored in a field that nothing masks.
@@ -187,15 +179,25 @@ class TesseractOcrAdapter(OcrAdapter):
             if match := pattern.search(text):
                 value = match.group(1).strip()
                 if value:
-                    return value[:200]
+                    return value[:200], match.span(1)
         return None
 
     @staticmethod
-    def _mean(values: list[float]) -> float:
-        if not values:
-            return 0.0
-        # Tesseract reports 0-100; the pipeline works in 0.0-1.0.
-        return min(max(sum(values) / len(values) / 100.0, 0.0), 1.0)
+    def _lowest(words: list[tuple[str, float]], start: int, end: int) -> float:
+        """The lowest confidence among the words in this span of the text, which
+        is the words joined by single spaces."""
+        inside: list[float] = []
+        position = 0
+        for word, confidence in words:
+            if (
+                position < end
+                and position + len(word) > start
+                and (word, confidence) != _LINE_BREAK
+            ):
+                inside.append(confidence)
+            position += len(word) + 1
+        # Tesseract reports 0-100, and -1 for no reading; the pipeline works in 0.0-1.0.
+        return min(max(min(inside, default=0.0) / 100.0, 0.0), 1.0)
 
     async def health(self) -> bool:
         executable = shutil.which("tesseract")

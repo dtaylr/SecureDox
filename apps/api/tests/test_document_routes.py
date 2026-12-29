@@ -87,11 +87,18 @@ class Api:
         rows.scalars.return_value.all.return_value = [self.document]
         return rows
 
-    def call(self, method: str, path: str = "", role: str = "reviewer", **kwargs: Any) -> Any:
+    def call(
+        self,
+        method: str,
+        path: str = "",
+        role: str = "reviewer",
+        resource: str = "documents",
+        **kwargs: Any,
+    ) -> Any:
         token = issue_token(subject=role, tenant_id="acme-lending", roles={role})
         return self.client.request(
             method,
-            f"/api/v1/documents{path}",
+            f"/api/v1/{resource}{path}",
             headers={"Authorization": f"Bearer {token}"},
             **kwargs,
         )
@@ -208,6 +215,21 @@ def test_a_second_submission_is_refused(api: Api) -> None:
     assert api.events == []
 
 
+@pytest.mark.parametrize("path", ["fields", "review"])
+def test_a_submitted_document_can_no_longer_be_edited(api: Api, path: str) -> None:
+    """The submission attests to the values. An edit after it would change what
+    was attested, with the attestation still in place."""
+    api.submitted_before = True
+    correction = {"field_name": "loan_amount", "value": "$60.00", "reason": "read from the scan"}
+    body = correction if path == "fields" else {"note": "late fix", "corrections": [correction]}
+
+    response = api.call("PATCH", f"/{api.document.id}/{path}", json=body)
+
+    assert response.status_code == 409
+    assert _field(api, "loan_amount").value == "$50.00"
+    assert api.events == []
+
+
 # --- who may call -----------------------------------------------------------
 
 
@@ -283,6 +305,42 @@ def test_a_page_hands_out_a_cursor_it_accepts(api: Api) -> None:
     assert [item["id"] for item in first["items"]] == [str(api.document.id)]
     assert first["meta"]["has_more"] is True
     assert api.call("GET", f"?limit=1&cursor={first['meta']['next_cursor']}").status_code == 200
+
+
+def _audit_events(count: int) -> list[AuditEvent]:
+    return [
+        AuditEvent(
+            id=uuid.UUID(int=number),
+            tenant_id="acme-lending",
+            action=AuditAction.FIELD_CORRECTED,
+            actor="reviewer",
+            correlation_id="unit-correlation-0001",
+            detail={},
+            created_at=datetime(2026, 1, 2, tzinfo=UTC),
+        )
+        for number in range(count, 0, -1)
+    ]
+
+
+@pytest.mark.parametrize(("stored", "more"), [(1, False), (2, False), (3, True)])
+def test_the_audit_log_says_when_there_are_more_entries(api: Api, stored: int, more: bool) -> None:
+    """It used to say there were none, even when the list was cut off."""
+    rows = MagicMock()
+    rows.scalars.return_value.all.return_value = _audit_events(stored)
+    api.session.execute = AsyncMock(return_value=rows)
+
+    page = api.call("GET", "?limit=2", resource="audit-logs").json()
+
+    assert len(page["items"]) == min(stored, 2)
+    assert page["meta"]["has_more"] is more
+    assert (page["meta"]["next_cursor"] is not None) is more
+    if more:
+        following = f"?limit=2&cursor={page['meta']['next_cursor']}"
+        assert api.call("GET", following, resource="audit-logs").status_code == 200
+
+
+def test_the_audit_log_refuses_a_bad_cursor(api: Api) -> None:
+    assert api.call("GET", "?cursor=not-base64!", resource="audit-logs").status_code == 422
 
 
 def test_the_detail_view_masks_the_ssn(api: Api) -> None:

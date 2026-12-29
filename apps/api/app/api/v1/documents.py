@@ -78,6 +78,29 @@ async def _read_bounded(upload: UploadFile, limit: int) -> bytes:
     return b"".join(chunks)
 
 
+async def _lock_unsubmitted(session: AsyncSession, document: Document) -> None:
+    """Lock the document for this request, and refuse if it has been submitted.
+
+    A submission attests to the values as they stood, so it is final. The lock
+    makes a simultaneous edit or second submission wait for the first request to
+    commit, and then see its audit event.
+    """
+    await session.refresh(document, with_for_update=True)
+    submitted = (
+        await session.execute(
+            select(AuditEvent.id)
+            .where(
+                AuditEvent.tenant_id == document.tenant_id,
+                AuditEvent.document_id == document.id,
+                AuditEvent.action == AuditAction.DOCUMENT_SUBMITTED,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if submitted is not None:
+        raise InvalidStateTransitionError("This document has already been submitted.")
+
+
 def _attachment(filename: str) -> str:
     """Content-Disposition for a stored name. Headers are ASCII, so any other
     name is sent in the RFC 5987 form beside an ASCII fallback."""
@@ -212,6 +235,7 @@ async def correct_field(
     """
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
+    await _lock_unsubmitted(session, document)
 
     field = await _apply_field_correction(
         session=session,
@@ -278,6 +302,7 @@ async def review_document(
     """Apply bounded reviewer corrections without final submission."""
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
+    await _lock_unsubmitted(session, document)
 
     if document.status not in (
         DocumentStatus.REVIEW_REQUIRED,
@@ -320,23 +345,7 @@ async def submit_reviewed_document(
     """Record reviewer submission after OCR and validation have completed."""
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
-
-    # Two submissions at once would both find no earlier one. The second waits
-    # here for the first to commit, then sees its audit event.
-    await session.refresh(document, with_for_update=True)
-    already_submitted = (
-        await session.execute(
-            select(AuditEvent.id)
-            .where(
-                AuditEvent.tenant_id == principal.tenant_id,
-                AuditEvent.document_id == document.id,
-                AuditEvent.action == AuditAction.DOCUMENT_SUBMITTED,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if already_submitted is not None:
-        raise InvalidStateTransitionError("This document has already been submitted.")
+    await _lock_unsubmitted(session, document)
 
     if document.status not in (
         DocumentStatus.REVIEW_REQUIRED,

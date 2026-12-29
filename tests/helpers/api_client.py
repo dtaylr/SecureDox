@@ -123,9 +123,18 @@ class ApiClient:
         )
 
     def list_audit_logs(
-        self, *, document_id: str | None = None, action: str | None = None
+        self,
+        *,
+        document_id: str | None = None,
+        action: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str] = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit:
+            params["limit"] = str(limit)
         if document_id:
             params["document_id"] = document_id
         if action:

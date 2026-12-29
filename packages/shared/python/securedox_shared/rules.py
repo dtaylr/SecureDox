@@ -168,7 +168,8 @@ RULE_CATALOGUE: dict[DocumentType, tuple[FieldRule, ...]] = {
             "email",
             Severity.HIGH,
             "A valid work email is required",
-            pattern=r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$",
+            # Domain names are not case-sensitive.
+            pattern=r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$",
         ),
         FieldRule(
             "ONB-004",

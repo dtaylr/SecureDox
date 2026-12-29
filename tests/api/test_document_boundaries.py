@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -133,3 +134,62 @@ def test_get_audit_logs_returns_authorized_records_only(admin_api: ApiClient) ->
     northwind.login(test_user("admin", tenant_id="northwind-health"))
     northwind_logs = northwind.list_audit_logs(document_id=document_id)
     assert northwind_logs["items"] == []
+
+
+def test_audit_log_pages_join_up_without_gaps_or_repeats(admin_api: ApiClient) -> None:
+    """Rows written in one transaction share a timestamp, so pages of one cross ties."""
+    fixture = document_fixture(unique_suffix=correlation_id("api-audit-pages"))
+    document_id = str(admin_api.upload_document(fixture)["id"])
+    wait_for_review_required(admin_api, document_id)
+    corrections = [
+        {"field_name": name, "value": "Acme Holdings", "reason": "read from the scan"}
+        for name in ("employer", "applicant_name", "employer")
+    ]
+    review = _patch(admin_api, document_id, "review", {"note": "ties", "corrections": corrections})
+    assert review.status_code == 200
+    everything = admin_api.list_audit_logs(document_id=document_id, limit=100)
+    assert everything["meta"]["has_more"] is False
+    timestamps = [event["created_at"] for event in everything["items"]]
+    assert len(set(timestamps)) < len(timestamps)
+
+    seen: list[str] = []
+    cursor = None
+    for _ in everything["items"]:
+        page = admin_api.list_audit_logs(document_id=document_id, limit=1, cursor=cursor)
+        seen += [event["id"] for event in page["items"]]
+        cursor = page["meta"]["next_cursor"]
+        assert page["meta"]["has_more"] is (cursor is not None)
+
+    assert cursor is None
+    assert seen == [event["id"] for event in everything["items"]]
+
+
+def test_an_edit_racing_the_submission_never_lands_after_it(admin_api: ApiClient) -> None:
+    fixture = document_fixture(unique_suffix=correlation_id("api-edit-race"))
+    document_id = str(admin_api.upload_document(fixture)["id"])
+    wait_for_review_required(admin_api, document_id)
+    correction = {"field_name": "employer", "value": "Acme", "reason": "read from the scan"}
+
+    def act(number: int) -> httpx.Response:
+        if number == 4:
+            return admin_api.submit_document_response(document_id)
+        return _patch(admin_api, document_id, "fields", correction)
+
+    with ThreadPoolExecutor(8) as pool:
+        responses = list(pool.map(act, range(8)))
+
+    assert responses[4].status_code == 200
+    assert {response.status_code for response in responses} <= {200, 409}
+    assert _patch(admin_api, document_id, "fields", correction).status_code == 409
+    accepted = sum(response.status_code == 200 for response in responses) - 1
+    events = admin_api.list_audit_logs(document_id=document_id, action="FIELD_CORRECTED")
+    assert len(events["items"]) == accepted
+
+
+def _patch(api: ApiClient, document_id: str, path: str, body: dict[str, Any]) -> httpx.Response:
+    return httpx.patch(
+        f"{api.base_url}/api/v1/documents/{document_id}/{path}",
+        json=body,
+        headers=api._headers(),
+        timeout=10,
+    )

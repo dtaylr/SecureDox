@@ -150,7 +150,9 @@ gate table uses the same markers, and an area the change does not touch
 reads "⚪ not needed", not "pass".
 
 "Unit line coverage" is informational: it shows the line rate from
-`reports/coverage-unit.xml` (merge gate unit job) and has no threshold.
+`reports/coverage-unit.xml`. The threshold is enforced earlier, by the merge
+gate unit job: 82% of lines and branches together (`fail_under` in
+`pyproject.toml`).
 
 ### Timestamps
 
@@ -601,8 +603,8 @@ Settings > Code security.
   spec in three browsers). One flaky test is 33%, over the 2% limit, so the
   rate is a coarse tripwire, not a statistic. It gets meaningful as the
   suite grows.
-- Unit coverage is displayed but has no threshold, and
-  `scripts/check-coverage-regression.ts` is not run by any workflow.
+- `scripts/check-coverage-regression.ts` is not run by any workflow; the
+  unit coverage minimum is `fail_under` in `pyproject.toml`.
 - Scan results are not uploaded as SARIF, so the repository Security >
   Code scanning tab stays empty; read the `security-evidence` artifact.
 - The capacity ceiling is measured nightly on a 4-vCPU CI runner

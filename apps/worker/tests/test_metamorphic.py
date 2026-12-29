@@ -16,7 +16,7 @@ import pytest
 from golden import ACCEPTED, DOCUMENTS, read_and_validate
 from scripted_vendor import ScriptedVendor
 
-from securedox_shared import DocumentType
+from securedox_shared import DocumentType, evaluate
 from worker.ocr import OcrRequest
 from worker.rules import RuleRunner
 
@@ -142,3 +142,13 @@ async def test_an_absent_optional_field_needs_no_review() -> None:
     }
 
     assert await _decide(case, _document(without)) == ("VALIDATED", [])
+
+
+def test_digits_of_another_script_are_not_an_ssn() -> None:
+    """They look like a match to a lenient pattern, and no other system can read them."""
+    values = {
+        **ACCEPTED[0]["fields"],
+        "ssn": "\u0660\u0660\u0660-\u0661\u0662-\u0663\u0664\u0665\u0666",
+    }
+
+    assert "LOAN-002" in [o.rule_id for o in evaluate(DocumentType.LOAN, values).failures]

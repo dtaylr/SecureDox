@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import base64
+import json
+from typing import Any
+
+import httpx
+import pytest
+
 from tests.helpers.api_client import ApiClient
 from tests.helpers.correlation import correlation_id
 from tests.helpers.document_factory import document_fixture
+from tests.helpers.idempotency import assert_single_effect, fire_concurrently
 from tests.helpers.user_factory import test_user
 from tests.helpers.wait_for_job import wait_for_review_required
 
@@ -63,6 +71,52 @@ def test_post_document_submit_prevents_duplicate_submit(admin_api: ApiClient) ->
     second = admin_api.submit_document_response(document_id, note="second reviewer attestation")
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "INVALID_STATE_TRANSITION"
+
+
+@pytest.mark.parametrize("burst_number", range(4))
+def test_the_same_submission_sent_at_once_is_recorded_once(
+    admin_api: ApiClient, burst_number: int
+) -> None:
+    """A double-click. Copies used to find no earlier submission and all succeed.
+
+    One burst could pass by luck, so there are several: before the fix, 9 of 12
+    recorded the submission more than once.
+    """
+    fixture = document_fixture(unique_suffix=correlation_id(f"api-submit-burst-{burst_number}"))
+    document_id = str(admin_api.upload_document(fixture)["id"])
+    wait_for_review_required(admin_api, document_id)
+
+    burst = fire_concurrently(8, lambda: admin_api.submit_document_response(document_id))
+
+    assert_single_effect(
+        burst,
+        count_effects=lambda: len(
+            admin_api.list_audit_logs(document_id=document_id, action="DOCUMENT_SUBMITTED")["items"]
+        ),
+        accepted={200},
+        duplicate={409},
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"ts": "2026-01-01T00:00:00+00:00", "id": 5},
+        {"ts": "2026-01-01T00:00:00", "id": "00000000-0000-4000-8000-000000000000"},
+    ],
+    ids=["number-id", "no-timezone"],
+)
+def test_a_crafted_page_cursor_is_refused(admin_api: ApiClient, payload: dict[str, Any]) -> None:
+    cursor = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+
+    response = httpx.get(
+        f"{admin_api.base_url}/api/v1/documents",
+        params={"cursor": cursor},
+        headers=admin_api._headers(),
+        timeout=10,
+    )
+
+    assert response.status_code == 422
 
 
 def test_get_audit_logs_returns_authorized_records_only(admin_api: ApiClient) -> None:

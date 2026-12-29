@@ -4,7 +4,7 @@ import json
 import hashlib
 from pathlib import Path
 
-from .analysis import components, dependencies, discover_tests
+from .analysis import components, dependencies, discover_tests, neighbours
 from .git import GitError, analyze, contract_findings, read_blobs
 from .models import AnalysisRequest, EvidenceRecord, ReleaseAssessment
 from .providers import MockProvider, UnavailableProvider
@@ -73,7 +73,7 @@ def run(request: AnalysisRequest, provider=None) -> ReleaseAssessment:
             if request.retrieval_enabled:
                 sources = read_blobs(Path(request.repo), changes.head, changed_paths)
                 changed = [item for item in evidence if item.source_location in set(changed_paths)][:8]
-                context = changed + related(evidence, {path: sources.get(path, "") for path in changed_paths})
+                context = changed + related(evidence, {path: sources.get(path, "") for path in changed_paths}, near=neighbours(graph, changed_paths))
             result = provider.analyze([c.name for c in impacted], selected, context)
             # Only what the provider was shown can support its claims.
             _validate_provider_result(result, context, selected, [c.name for c in impacted])

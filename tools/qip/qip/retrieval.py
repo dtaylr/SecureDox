@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from .analysis import _module
 from .git import GitError, list_files, read_blobs, symbols_in
 from .models import EvidenceRecord
 
@@ -62,23 +63,30 @@ def retrieve(records: list[EvidenceRecord], query: str, limit: int = 8) -> list[
     return _Index(records).search(query)[:limit]
 
 
-def related(records: list[EvidenceRecord], changed: dict[str, str], limit: int = 8) -> list[EvidenceRecord]:
+def related(records: list[EvidenceRecord], changed: dict[str, str], limit: int = 8, near: dict[str, set[str]] | None = None) -> list[EvidenceRecord]:
     """The files a reviewer of a change needs beside it. `changed` maps each
     changed path to its text, which is empty for a deleted file.
 
     Each changed file is searched for twice: by its path, and by its path, symbol
-    names and opening lines. The rankings are joined by reciprocal rank, so a
-    large file or a large change does not drown the others. The changed files are
-    left out. Quality is measured by `qip evaluate` (benchmarks/rag.json).
+    names and opening lines. `near` (from `analysis.neighbours`) adds a third
+    ranking: the files that import it or that it imports. The rankings are joined
+    by reciprocal rank, so a large file or a large change does not drown the
+    others. The changed files are left out. Quality is measured by `qip evaluate`
+    (benchmarks/rag.json).
     """
     index = _Index(records)
     scores: Counter[str] = Counter()
     by_id = {record.id: record for record in records}
     for path, source in changed.items():
         names = " ".join(symbol.name for symbol in symbols_in(path, source))
-        for query in (path, f"{path} {names} {source[:600]}"):
-            others = [record for record in index.search(query) if record.source_location not in changed]
-            for place, record in enumerate(others[:50]):
+        rankings = [
+            [record for record in index.search(query) if record.source_location not in changed]
+            for query in (path, f"{path} {names} {source[:600]}")
+        ]
+        linked = (near or {}).get(path, set())
+        rankings.append([record for record in rankings[1] if _module(record.source_location) in linked])
+        for ranking in rankings:
+            for place, record in enumerate(ranking[:50]):
                 scores[record.id] += 1 / (60 + place)
     ranked = sorted(scores, key=lambda key: (-round(scores[key], 12), key))
     return [by_id[key] for key in ranked[:limit]]

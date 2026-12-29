@@ -12,12 +12,12 @@
     ".hadolint.yaml": "3db79174ac399e548a8ea0da4de548c25c158b99fe59e6ac025cba15dab3af68",
     ".pre-commit-config.yaml": "cd0caaede9c74202652210811527cf31d614b3fce86f77ff9061470c91037a3f",
     "Makefile": "3a6f3bf819a5e1f402f2e55821bdb877942829f025e3f86a9aa1a40fb2c678bd",
-    "package.json#scripts": "a371888ff0ff1064cc45b90224f3968729dd368a5ccf3b2e97d9b52b12150889",
+    "package.json#scripts": "f8e27c7e66cab3550d43f86050ff09c3b61dfcc366c7a91abc30cbe801b22ea7",
     "scripts/check-coverage-regression.ts": "6b2b5b17556ff3b003ff7842c4bb5331412fed64dce8239a99c0fd8df4f1b62c",
     "scripts/check-flake-rate.ts": "c3adc5e0d7545b34092bf228188f4a72a2f1116f6dfbee5ed1ba9dfa78c5ce27",
     "scripts/gates/apply-main-ruleset.sh": "8322a534192736c995455c3b975a8b2e91708ac075e45ad398e3baaaa41ae13b",
     "scripts/gates/freeze.ts": "ae91eb9db4dbaca681bc73f44bc1e082e68fa66b2486a22f869a5a914b8bd364",
-    "scripts/gates/lib/freeze.ts": "e3c804f5ecc35cec828a0a6b783cef8195bc3cd21d3340041374fc31454ad4bb",
+    "scripts/gates/lib/freeze.ts": "c7ee1fc99b9725daefec995314516681ca4b13aa0af6be85cecd386171001bcc",
     "scripts/gates/lib/scan-reports.ts": "a912936805946b2430f3383fb35911a2fd0f84811b5bc36b7b554d88f1e09777",
     "scripts/gates/lib/tier-policy.ts": "36e689857f4b76e89e2e003366f44b8988555f49777c90acb7d7776d11180cf8",
     "scripts/gates/post-pr-summary.sh": "43aa1ba8be3ef53dc501851663410cea708bae9f027447c3be756686e1b115ed",
@@ -25,7 +25,7 @@
     "scripts/generate-sbom.sh": "ac53b8f7636d651ac065801daef9c0b8b2b886124774d60d2a7c367c98564e5a",
     "scripts/hooks/check-commit-message.sh": "d49c4c0554e95a465c72b5e0684bd7d577dbb994ae6e82baf84fbce91fa5af7c",
     "scripts/hooks/check-generated-test-approval.sh": "3ce07cb52919ebbdd21ffcb7cd0549a79e0cd06693c86ce304bca08dcb2490e8",
-    "scripts/release-readiness.ts": "4746736af81f6d2df3cafb5761ffc8159ed6d90c174a5639960ce697391a3ff8",
+    "scripts/release-readiness.ts": "3c4d9be326d4ee69ef3f3128b762ecc1c56f1a4f97f250fa47cf59fbf2e17585",
     "scripts/run-dependency-audit.sh": "b8fbc24cfdacc2eb50bf63274cdd8cf67d39e698090089bfbc43cd70fc2ffc1b",
     "scripts/run-performance.sh": "07161b71f8a6b9e03d6b51e925bd14c71eb8377026de7668434681e019d5f016",
     "scripts/scan-container.sh": "a678e213800c530e455b28514185765677b3cac548c949b87d18398e60aa5d94",
@@ -50,7 +50,11 @@
     "tests/gates/scanner-plants.test.ts": "7ce9963a2d85d9446d1a639868cd68bf3aaa8462bff5297d084102ba4fb34572",
     "tests/gates/security-release-gate.test.ts": "b7e00028922907ecd81c8b059de5a12460783681072c51dc524e47ef2bc68834",
     "tests/gates/tier-gate.test.ts": "15cb69cfb59b928d76bd26f55a38ca97cad1cc9227c9e02323689331e8a605cc",
-    "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
+    "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc",
+    "tests/testops/__init__.py": "e7791ddadad883df2fa37d94758f4da25df2f365ecb38ffb47e8284b26d86ffd",
+    "tests/testops/merge_junit.py": "c5da62abdd93e5f42c6c97ea9f9a3c414f020cb3ecb6c977c9d72bcf52aa8764",
+    "tests/testops/quarantine.py": "1463faf46d7dd88900ba5f4e1768e3651ef4626160baecd48b0bbe5f9e7f36f7",
+    "tests/testops/sharding.py": "8bd16b3af2df8a7f13f4a0d3a264de0e6d6efda643ae9ff0fa927966a3b95bfe"
   },
   "snapshot": {
     "areas": {

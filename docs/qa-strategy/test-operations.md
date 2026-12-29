@@ -114,14 +114,18 @@ A value the OCR vendor returns without a confidence goes to a human review.
 ## RAG evaluation
 
 QIP, the release risk tool, retrieves repository files as evidence.
-It searches for each changed file by its path, symbol names and opening lines.
+It searches for each changed file by its path, symbol names and opening lines,
+and ranks files that import it, or that it imports, higher.
 `qip evaluate` scores that:
 
 | Metric               | Question it answers                             | 2026-12-29 | Minimum |
 | -------------------- | ----------------------------------------------- | ---------- | ------- |
-| recall at 8          | how many of the needed files are found?         | 0.63       | 0.60    |
-| mean reciprocal rank | how high is the first needed file?              | 0.71       | 0.67    |
+| recall at 8          | how many of the needed files are found?         | 0.66       | 0.64    |
+| mean reciprocal rank | how high is the first needed file?              | 0.73       | 0.71    |
 | judge accuracy       | does the judge agree with the hand-made labels? | 1.0        | 1.0     |
+
+The search is scored on 52 labelled changes in `tools/qip/benchmarks/rag.json`.
+The 42 with a `why` are drafts that await human review.
 
 The judge decides whether an answer is faithful (every sentence is supported by
 its evidence) and relevant (it addresses the question). It compares words, so it

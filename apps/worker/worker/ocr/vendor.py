@@ -15,6 +15,7 @@ Two properties this adapter guarantees regardless of what the vendor sends:
 
 from __future__ import annotations
 
+import math
 from typing import Any, Final
 
 import httpx

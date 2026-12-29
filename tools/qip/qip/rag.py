@@ -19,6 +19,7 @@ import os
 import re
 from pathlib import Path
 
+from .analysis import dependencies, neighbours
 from .git import read_blobs
 from .models import AnalysisRequest
 from .retrieval import ingest, related, terms
@@ -63,7 +64,9 @@ def evaluate(repo: str) -> dict:
     dataset = json.loads(path.read_text())
     records = ingest(repo, "HEAD", AnalysisRequest().evidence_paths)
     known = {record.source_location for record in records}
-    sources = read_blobs(Path(repo), "HEAD", [case["changed"] for case in dataset["retrieval"]])
+    paths = [case["changed"] for case in dataset["retrieval"]]
+    sources = read_blobs(Path(repo), "HEAD", paths)
+    near = neighbours(dependencies(repo, [], "HEAD"), paths)
 
     failures: list[str] = []
     recalls: list[float] = []
@@ -72,7 +75,7 @@ def evaluate(repo: str) -> dict:
         relevant = set(case["relevant"])
         failures += [f"label is stale, no such file: {name}" for name in sorted(relevant - known)]
         changed = {case["changed"]: sources.get(case["changed"], "")}
-        found = [record.source_location for record in related(records, changed, TOP)]
+        found = [record.source_location for record in related(records, changed, TOP, near)]
         recalls.append(len(relevant & set(found)) / len(relevant))
         ranks.append(next((1 / place for place, name in enumerate(found, 1) if name in relevant), 0.0))
 

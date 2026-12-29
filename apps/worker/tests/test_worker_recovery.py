@@ -275,8 +275,11 @@ def _processor_session(document: SimpleNamespace, committed: list[DocumentStatus
     session.flush = AsyncMock()
     statuses = iter(committed)
 
-    async def refresh(instance: SimpleNamespace, *, with_for_update: bool) -> None:
+    async def refresh(
+        instance: SimpleNamespace, *, attribute_names: tuple[str, ...], with_for_update: bool
+    ) -> None:
         assert with_for_update, "every re-read before a status change must lock the row"
+        assert "status" in attribute_names
         instance.status = next(statuses)
 
     session.refresh = AsyncMock(side_effect=refresh)

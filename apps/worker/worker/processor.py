@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import lazyload
 
 from app.core.logging import get_logger
 from app.models import Document, ExtractedField, ValidationResult
@@ -66,6 +67,12 @@ class JobSupersededError(Exception):
     finished elsewhere. Writing its results now would finish the document twice.
     """
 
+
+#: Every column of the document row, and the child rows only the result of an
+#: extraction is merged into. Loading the children costs two more queries, so
+#: only the re-read that uses them asks for them.
+_ROW = tuple(Document.__mapper__.column_attrs.keys())
+_CHILDREN = ("extracted_fields", "validation_results")
 
 # A job younger than this whose document is missing is treated as "not
 # committed yet" and retried. Older jobs keep the stale-message behaviour.
@@ -192,8 +199,12 @@ class DocumentProcessor:
 
     @staticmethod
     async def _load(session: AsyncSession, job: IntakeJob) -> Document | None:
-        stmt = select(Document).where(
-            Document.id == job.document_id, Document.tenant_id == job.tenant_id
+        # The children are read later, under the row lock, by the step that
+        # merges into them.
+        stmt = (
+            select(Document)
+            .where(Document.id == job.document_id, Document.tenant_id == job.tenant_id)
+            .options(lazyload(Document.extracted_fields), lazyload(Document.validation_results))
         )
         return (await session.execute(stmt)).scalar_one_or_none()
 
@@ -215,7 +226,7 @@ class DocumentProcessor:
         # since. Re-read under a row lock: another worker may have finished it.
         if (await self._reload_locked(session, document)).is_terminal:
             raise JobSupersededError(str(document.id))
-        await self._advance(session, document, DocumentStatus.EXTRACTING)
+        self._advance(document, DocumentStatus.EXTRACTING)
         await audit.record(
             action=AuditAction.EXTRACTION_STARTED,
             tenant_id=document.tenant_id,
@@ -239,7 +250,8 @@ class DocumentProcessor:
         # OCR ran outside any transaction, so the job may have been reaped and
         # finished by another worker meanwhile. Lock the row and re-read it;
         # carry on only if it is still the extraction this worker started.
-        if await self._reload_locked(session, document) != DocumentStatus.EXTRACTING:
+        status = await self._reload_locked(session, document, children=True)
+        if status != DocumentStatus.EXTRACTING:
             raise JobSupersededError(str(document.id))
 
         document.ocr_provider = extraction.provider
@@ -299,7 +311,7 @@ class DocumentProcessor:
         document: Document,
         extraction: ExtractionResult,
     ) -> DocumentStatus:
-        await self._advance(session, document, DocumentStatus.VALIDATING)
+        self._advance(document, DocumentStatus.VALIDATING)
 
         verdict = self._rules.run(document.document_type, extraction)
 
@@ -312,7 +324,7 @@ class DocumentProcessor:
             else:
                 session.add(ValidationResult(document_id=document.id, **row))
 
-        await self._advance(session, document, verdict.status)
+        self._advance(document, verdict.status)
         document.rejection_reason = verdict.rejection_reason
         document.processed_at = datetime.now(UTC)
 
@@ -351,7 +363,9 @@ class DocumentProcessor:
     # --- state helpers -----------------------------------------------------
 
     @staticmethod
-    async def _reload_locked(session: AsyncSession, document: Document) -> DocumentStatus:
+    async def _reload_locked(
+        session: AsyncSession, document: Document, *, children: bool = False
+    ) -> DocumentStatus:
         """Lock the document row, reload it, and return its committed status.
 
         Every status change starts with this, in the transaction that makes the
@@ -359,16 +373,24 @@ class DocumentProcessor:
         that reaches the same point waits, then sees what this one committed.
         Deciding from an earlier read instead lets a worker that was cut off
         overwrite a finished document when its network comes back.
+
+        `children` also reloads the extracted fields and validation results.
+        A step that reads them must ask: they are not loaded otherwise.
         """
-        await session.refresh(document, with_for_update=True)
+        names = _ROW + _CHILDREN if children else _ROW
+        await session.refresh(document, attribute_names=names, with_for_update=True)
         return document.status
 
     @staticmethod
-    async def _advance(session: AsyncSession, document: Document, target: DocumentStatus) -> None:
+    def _advance(document: Document, target: DocumentStatus) -> None:
         """Move a document forward, refusing an illegal transition.
 
         A refused transition is a bug in this worker, not bad input, so it
         raises rather than being logged and swallowed.
+
+        Nothing is written here: the caller's commit writes the row once, with
+        its audit events. VALIDATING is passed through inside one transaction,
+        so no reader could ever see it, and writing it cost a second UPDATE.
         """
         if document.status == target:
             return
@@ -381,7 +403,6 @@ class DocumentProcessor:
             from_status=document.status.value, to_status=target.value
         ).inc()
         document.status = target
-        await session.flush()
 
     async def _terminate(
         self,
@@ -394,7 +415,7 @@ class DocumentProcessor:
         """Put a document into a terminal failure state and record why."""
         if (await self._reload_locked(session, document)).is_terminal:
             raise JobSupersededError(str(document.id))
-        await self._advance(session, document, status)
+        self._advance(document, status)
         document.rejection_reason = reason[:1000]
         document.processed_at = datetime.now(UTC)
 

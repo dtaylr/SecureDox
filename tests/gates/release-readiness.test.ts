@@ -805,7 +805,7 @@ describe("workflow wiring", () => {
 
   test("the strict lane runs e2e with one retry and then check:flake", () => {
     const evidence = workflow("release-gates.yml").jobs[
-      "release-readiness"
+      "release-evidence"
     ].steps.find((step) => step.name === "Generate quality evidence");
     const lines = (evidence?.run ?? "").split("\n").map((line) => line.trim());
     const e2e = lines.indexOf(

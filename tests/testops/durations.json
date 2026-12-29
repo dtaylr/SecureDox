@@ -1,0 +1,20 @@
+{
+  "tests/api/test_document_boundaries.py": 4.75,
+  "tests/api/test_intake_smoke.py": 0.22,
+  "tests/api/test_isolated_data.py": 0.32,
+  "tests/api/test_tenant_isolation.py": 0.94,
+  "tests/chaos/test_cross_tenant_access.py": 2.24,
+  "tests/chaos/test_intake_load_shedding.py": 39.76,
+  "tests/chaos/test_ocr_degradation.py": 23.29,
+  "tests/chaos/test_ocr_vendor_unavailable.py": 28.09,
+  "tests/chaos/test_queue_outage.py": 35.29,
+  "tests/chaos/test_release_evidence_missing.py": 1.18,
+  "tests/chaos/test_secret_detected.py": 1.21,
+  "tests/chaos/test_stuck_document_recovery.py": 86.07,
+  "tests/chaos/test_worker_crash.py": 62.01,
+  "tests/db/test_document_records.py": 0.97,
+  "tests/db/test_integrity_boundaries.py": 3.19,
+  "tests/db/test_outbox.py": 0.16,
+  "tests/ocr/test_ocr_validation.py": 3.86,
+  "tests/security/test_authentication.py": 0.74
+}

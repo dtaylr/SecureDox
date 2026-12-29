@@ -29,7 +29,7 @@ def test_upload_stages_one_outbox_message_and_publishes_it(admin_api: ApiClient)
     )
 
     message = messages[0]
-    assert message["tenant_id"] == "acme-lending"
+    assert message["tenant_id"] == admin_api.tenant_id
     # Same (database) clock for both; allow for a VM clock step, not minutes.
     assert abs((message["published_at"] - message["created_at"]).total_seconds()) < 30
     assert json.loads(message["payload"])["document_id"] == document_id

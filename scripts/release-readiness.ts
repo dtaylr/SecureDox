@@ -773,7 +773,7 @@ const metrics: Metric[] = [
     present: unitCoverage !== null,
     failed: false,
     value: unitCoverage === null ? "" : formatPercent(unitCoverage),
-    required: "no threshold set",
+    required: "82% with branches, enforced by the merge gate unit job",
     source: "reports/coverage-unit.xml",
     level: "info",
     planReport: null,

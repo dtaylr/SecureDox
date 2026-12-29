@@ -69,6 +69,9 @@ source = ["apps/api/app", "apps/worker/worker", "packages/shared/python", "packa
 omit = ["*/tests/*", "*/alembic/*", "*/__main__.py"]
 
 [tool.coverage.report]
+# Lines and branches together, just under the 84% measured on 2026-12-29. Any
+# run with --cov fails below it: the merge gate's unit job and `make test-unit`.
+fail_under = 82
 skip_empty = true
 exclude_lines = [
     "pragma: no cover",

@@ -19,6 +19,12 @@ import {
   playwrightCases,
 } from "../../scripts/reporting/build-dashboard.ts";
 
+import FailureMediaReporter from "../e2e/reporters/failure-media.ts";
+import {
+  classify,
+  unhealthyServices,
+} from "../../scripts/reporting/classify-failures.ts";
+
 let root = "";
 const put = (path: string, text: string) => {
   mkdirSync(join(root, path, ".."), { recursive: true });
@@ -110,7 +116,8 @@ test("test names are untrusted: markup is escaped", () => {
     '<testsuites><testcase name="&lt;script&gt;alert(1)&lt;/script&gt;" time="1"/></testsuites>',
   );
   run();
-  assert.ok(!page().includes("<script"));
+  // The page has one script of its own, for the metrics charts.
+  assert.ok(!page().includes("<script>alert"));
   assert.ok(page().includes("&lt;script&gt;alert(1)"));
 });
 
@@ -166,4 +173,209 @@ test("areas a change does not touch are left out", () => {
     collect(root).areas.map((area) => area.name),
     ["auth"],
   );
+});
+
+test("a failure is classified by its message, and an unknown one is not guessed", () => {
+  const expected: [string, string][] = [
+    [
+      'failed on setup with "httpx.ConnectError: [Errno 61] Connection refused"',
+      "environment",
+    ],
+    ["Error: page.goto: net::ERR_CONNECTION_REFUSED", "environment"],
+    [
+      "httpx.HTTPStatusError: Server error '503 Service Unavailable' for url",
+      "environment",
+    ],
+    ["AssertionError: assert 'DUPLICATE_DOCUMENT' == 'NOT_FOUND'", "test data"],
+    ["fixture 'admin_apx' not found", "test code"],
+    [
+      "Error: strict mode violation: getByText('Done') resolved to 2 elements",
+      "test code",
+    ],
+    [
+      "AssertionError: Timed out waiting for document 1; last value was None",
+      "timing",
+    ],
+    ["AssertionError: assert 200 == 404", "product"],
+    ["assert 503 == 202", "product"],
+    ["Error: expect(locator).toBeVisible() failed", "product"],
+    ["KeyError: 'id'", "unclassified"],
+    ["", "unclassified"],
+  ];
+  for (const [message, category] of expected)
+    assert.equal(classify(message, "failed"), category, message);
+  assert.equal(classify("AssertionError", "flaky"), "flaky");
+});
+
+test("the page and the summary say why tests failed", () => {
+  put(
+    "reports/junit-api.xml",
+    `<testsuites><testsuite>
+      <testcase name="down" time="1"><error message="httpx.ConnectError: &lt;b&gt;refused">x</error></testcase>
+      <testcase name="wrong" time="1"><failure message="AssertionError: assert 200 == 404&#10; + where">x</failure></testcase>
+      <testcase name="never ran" time="0"><skipped type="pytest.skip" message="SecureDox API is not running; start it">x</skipped></testcase>
+      <testcase name="opt in" time="0"><skipped message="set SECUREDOX_CHAOS=1"/></testcase>
+    </testsuite></testsuites>`,
+  );
+  put(
+    "reports/stack-ps.txt",
+    "NAME STATUS\nsecuredox-api-1 Up 2 minutes (healthy)\nsecuredox-worker-1 Up 2 minutes (unhealthy)\n",
+  );
+  const data = run();
+  assert.deepEqual(
+    data.failures.map((item) => [item.name, item.category]),
+    [
+      ["down", "environment"],
+      ["wrong", "product"],
+    ],
+  );
+  assert.equal(data.blocked, 1);
+  assert.equal(
+    data.failures[1]?.message,
+    "AssertionError: assert 200 == 404\n + where",
+  );
+  assert.ok(!page().includes("<b>refused"));
+  const summary = readFileSync(join(root, "out/summary.md"), "utf8");
+  assert.match(summary, /Likely causes: environment 1, product 1/);
+  assert.match(summary, /1 test\(s\) never ran/);
+  assert.match(summary, /Not healthy at the end: securedox-worker-1/);
+});
+
+test("a healthy stack is not blamed", () => {
+  assert.deepEqual(unhealthyServices("api Up 3 minutes (healthy)\n"), []);
+});
+
+test("quarantined tests are listed with the days left", () => {
+  assert.equal(run().quarantine, null);
+  const entry = {
+    test: "tests/a.py::b",
+    owner: "qa",
+    issue: "javascript:alert(1)",
+    due: "2027-01-04",
+    days_left: 7,
+    problem: null,
+  };
+  put(
+    "reports/quarantine.json",
+    JSON.stringify({
+      entries: [entry, { ...entry, problem: "overdue since 2027-01-04" }],
+    }),
+  );
+  run();
+  assert.match(page(), /🟠 7 day\(s\) left/);
+  assert.match(page(), /🔴 not excused: overdue since 2027-01-04/);
+  assert.ok(!page().includes("javascript:"));
+});
+
+test("RAG scores are shown beside their minimum, and a missing run is not a score", () => {
+  run();
+  assert.ok(!page().includes("RAG evaluation"));
+  put(
+    "reports/rag-evaluation.json",
+    JSON.stringify({
+      status: "failed",
+      metrics: { recall_at_8: 0.41 },
+      minimum: { recall_at_8: 0.45 },
+      failures: ["recall_at_8 0.41 is below 0.45"],
+      known_misses: ["contradiction"],
+    }),
+  );
+  run();
+  assert.match(page(), /RAG evaluation: failed/);
+  assert.match(page(), /recall at 8<\/td><td class="n">0.41<\/td>/);
+  assert.match(page(), /🔴 recall_at_8 0.41 is below 0.45/);
+  assert.match(page(), /Known blind spots: contradiction/);
+});
+
+type Shown = {
+  name: string;
+  contentType: string;
+  body?: Buffer;
+  path?: string;
+};
+const failureReport = (
+  outcome: string,
+  attachments: Shown[],
+  maxMegabytes?: number,
+): string | null => {
+  const outputFile = join(root, "tests/reports/playwright-failures.html");
+  const reporter = new FailureMediaReporter({ outputFile, maxMegabytes });
+  const attempt = {
+    status: "failed",
+    retry: 0,
+    errors: [{ message: "\u001b[31mexpected <b>\u001b[0m" }],
+    attachments,
+  };
+  const suite = {
+    allTests: () => [
+      {
+        outcome: () => outcome,
+        titlePath: () => ["", "webkit", "<script>alert(1)</script>"],
+        results: [attempt],
+      },
+    ],
+  };
+  reporter.onBegin({} as never, suite as never);
+  reporter.onEnd();
+  return existsSync(outputFile) ? readFileSync(outputFile, "utf8") : null;
+};
+const screenshot = {
+  name: "screenshot",
+  contentType: "image/png",
+  body: Buffer.alloc(600_000, "i"),
+};
+const video = {
+  name: "video",
+  contentType: "video/webm",
+  body: Buffer.alloc(600_000, "v"),
+};
+
+test("failure media is inside the page, which needs no other file", () => {
+  for (const outcome of ["unexpected", "flaky"]) {
+    const html = failureReport(outcome, [video, screenshot]) ?? "";
+    assert.ok(
+      html.includes(
+        `<img alt="screenshot" src="data:image/png;base64,${screenshot.body.toString("base64")}"`,
+      ),
+    );
+    assert.match(html, /<video [^>]*src="data:video\/webm;base64,/);
+    assert.ok(html.includes("expected &lt;b&gt;</pre>"));
+    assert.ok(!html.includes("<script>"));
+  }
+});
+
+test("a full page keeps screenshots before videos and names what it left out", () => {
+  const html = failureReport("unexpected", [video, screenshot], 1) ?? "";
+  assert.match(html, /<img /);
+  assert.doesNotMatch(html, /<video /);
+  assert.match(html, /video: left out/);
+});
+
+test("a lost file is named, and markup is never embedded as media", () => {
+  const html =
+    failureReport("unexpected", [
+      {
+        name: "screenshot",
+        contentType: "image/png",
+        path: join(root, "gone"),
+      },
+      { name: "page", contentType: "text/html", body: Buffer.from("x") },
+      { name: "drawing", contentType: "image/svg+xml", body: Buffer.from("x") },
+    ]) ?? "";
+  assert.match(html, /screenshot: the file is missing/);
+  assert.doesNotMatch(html, /data:/);
+});
+
+test("a run without failures removes the page an earlier run left", () => {
+  assert.ok(failureReport("unexpected", [screenshot]));
+  assert.equal(failureReport("expected", []), null);
+});
+
+test("the dashboard links the failure page only when there is one", () => {
+  run();
+  assert.ok(!page().includes("playwright-failures.html"));
+  failureReport("unexpected", [screenshot]);
+  run();
+  assert.match(page(), /href="playwright\/playwright-failures\.html"/);
+  assert.ok(existsSync(join(root, "out/playwright/playwright-failures.html")));
 });

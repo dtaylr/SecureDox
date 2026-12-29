@@ -15,6 +15,7 @@ Two properties this adapter guarantees regardless of what the vendor sends:
 
 from __future__ import annotations
 
+import math
 from typing import Any, Final
 
 import httpx
@@ -85,6 +86,8 @@ class VendorOcrAdapter(OcrAdapter):
 
         for rule in RULE_CATALOGUE[request.document_type]:
             entry = raw_fields.get(rule.field_name) or {}
+            if not isinstance(entry, dict):
+                raise OcrError("Vendor returned a malformed field entry.", kind="schema_drift")
             value = entry.get("value")
             fields[rule.field_name] = None if value is None else str(value)
             confidences[rule.field_name] = self._clamp(entry.get("confidence", 0.0))
@@ -94,8 +97,8 @@ class VendorOcrAdapter(OcrAdapter):
             provider=self.name,
             fields=fields,
             confidences=confidences,
-            page_count=int(payload.get("page_count", 1)),
-            duration_ms=int(payload.get("duration_ms", 0)),
+            page_count=self._whole(payload.get("page_count"), default=1),
+            duration_ms=self._whole(payload.get("duration_ms"), default=0),
             degraded=bool(payload.get("degraded", False)),
         )
 
@@ -124,7 +127,7 @@ class VendorOcrAdapter(OcrAdapter):
             payload = response.json()
         except ValueError as exc:
             raise OcrError("Vendor returned a non-JSON body.", kind="bad_payload") from exc
-        if not isinstance(payload, dict) or "fields" not in payload:
+        if not isinstance(payload, dict) or not isinstance(payload.get("fields"), dict):
             # Schema drift, caught at the boundary rather than three layers in.
             raise OcrError("Vendor response is missing 'fields'.", kind="schema_drift")
         return payload
@@ -132,9 +135,19 @@ class VendorOcrAdapter(OcrAdapter):
     @staticmethod
     def _clamp(value: Any) -> float:
         try:
-            return min(max(float(value), 0.0), 1.0)
+            confidence = float(value)
         except (TypeError, ValueError):
             return 0.0
+        # NaN survives min and max, and the database refuses to store it.
+        return 0.0 if math.isnan(confidence) else min(max(confidence, 0.0), 1.0)
+
+    @staticmethod
+    def _whole(value: Any, *, default: int) -> int:
+        """Descriptive metadata: a bad value must not fail a good extraction."""
+        try:
+            return max(int(value), 0)
+        except (TypeError, ValueError, OverflowError):
+            return default
 
     async def health(self) -> bool:
         try:

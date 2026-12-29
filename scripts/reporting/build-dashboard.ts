@@ -11,12 +11,13 @@
 //
 // Writes, in the output folder:
 //   index.html     self-contained page (no network requests): headline numbers,
-//                  service metrics, time per suite, slowest tests, results and
-//                  risk areas
+//                  why tests failed, quarantined tests, service metrics, time
+//                  per suite, slowest tests, results and risk areas
 //   summary.md     the same headline as Markdown with a Mermaid chart, for
 //                  $GITHUB_STEP_SUMMARY, where GitHub draws it on the run page
 //   playwright/*   copies of the Playwright HTML reports that exist, linked
-//                  from the page at their Speedboard tab
+//                  from the page at their Speedboard tab, and of the page of
+//                  failure screenshots and videos when a browser test failed
 //
 // Display only: it decides nothing. A report that is absent is shown as "not
 // run", never as zero. Which reports exist is found by looking, so another
@@ -39,12 +40,41 @@ import {
   renderMetrics,
   type Metrics,
 } from "./metrics-charts.ts";
+import {
+  NEXT_STEP,
+  blockedByEnvironment,
+  classify,
+  unhealthyServices,
+  type Category,
+} from "./classify-failures.ts";
 
 export type Case = {
   name: string;
   suite: string;
   state: "passed" | "failed" | "skipped" | "flaky";
   seconds: number;
+  /** Why it failed or was skipped, when the report says. */
+  message: string;
+};
+export type Failure = {
+  name: string;
+  suite: string;
+  category: Category;
+  message: string;
+};
+type Rag = {
+  status: string;
+  metrics: { name: string; value: number; minimum: number | null }[];
+  failures: string[];
+  knownMisses: string[];
+};
+type Quarantined = {
+  test: string;
+  owner: string;
+  issue: string;
+  due: string | null;
+  days_left: number | null;
+  problem: string | null;
 };
 export type Suite = {
   name: string;
@@ -65,6 +95,14 @@ export type Dashboard = {
   decision: string | null;
   metrics: Metrics | null;
   unreadable: string[];
+  failures: Failure[];
+  /** Tests that never ran because something they need was down. */
+  blocked: number;
+  unhealthy: string[];
+  /** null when no suite that reads the quarantine list ran. */
+  quarantine: Quarantined[] | null;
+  /** `qip evaluate`; null when it did not run. */
+  rag: Rag | null;
 };
 
 const REPORT_DIRS = ["reports", "tests/reports"];
@@ -86,6 +124,9 @@ function unescapeXml(text: string): string {
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
     .replaceAll("&apos;", "'")
+    .replace(/&#(\d+);/g, (_, code: string) =>
+      String.fromCodePoint(Math.min(Number(code), 0x10ffff)),
+    )
     .replaceAll("&amp;", "&");
 }
 
@@ -95,10 +136,12 @@ export function junitCases(xml: string, suite: string): Case[] {
   const pattern =
     /<testcase\b((?:\s+[\w:-]+="[^"]*")*)\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g;
   for (const [, attributes = "", body = ""] of xml.matchAll(pattern)) {
-    const attribute = (name: string) =>
-      unescapeXml(
-        new RegExp(`\\s${name}="([^"]*)"`).exec(attributes)?.[1] ?? "",
-      );
+    const attribute = (name: string, from = attributes) =>
+      unescapeXml(new RegExp(`\\s${name}="([^"]*)"`).exec(from)?.[1] ?? "");
+    const [, , reason = "", detail = ""] =
+      /<(failure|error|skipped)\b((?:\s+[\w:-]+="[^"]*")*)\s*\/?>([^<]*)/.exec(
+        body,
+      ) ?? [];
     cases.push({
       name: attribute("name"),
       suite,
@@ -108,6 +151,7 @@ export function junitCases(xml: string, suite: string): Case[] {
           ? "skipped"
           : "passed",
       seconds: Number(attribute("time")) || 0,
+      message: attribute("message", reason) || unescapeXml(detail).trim(),
     });
   }
   return cases;
@@ -134,6 +178,13 @@ export function playwrightCases(report: unknown, suite: string): Case[] {
               (total, result) => total + (asNumber(result.duration) ?? 0),
               0,
             ) / 1000,
+          message: asList(run.results)
+            .map((result) => String(asObject(result.error).message ?? ""))
+            .filter(Boolean)
+            .join("\n")
+            // Playwright colours its messages for a terminal.
+            // eslint-disable-next-line no-control-regex
+            .replace(/\u001b\[[0-9;]*m/g, ""),
         });
       }
     }
@@ -232,6 +283,12 @@ export function collect(root: string): Dashboard {
     });
   }
 
+  const stackStatus = join(root, "reports/stack-ps.txt");
+  const quarantine = readJson("reports/quarantine.json");
+  const rag = readJson("reports/rag-evaluation.json");
+  const texts = (value: unknown) =>
+    Array.isArray(value) ? value.map(String) : [];
+
   const gate =
     readJson("reports/merge-gate.json") ??
     readJson("reports/release-tier-policy.json");
@@ -253,6 +310,50 @@ export function collect(root: string): Dashboard {
     metrics: readJson("reports/metrics.json") as Metrics | null,
     decision: typeof gate?.decision === "string" ? gate.decision : null,
     unreadable,
+    rag: rag
+      ? {
+          status: String(rag.status),
+          metrics: Object.entries(asObject(rag.metrics)).flatMap(
+            ([name, value]) =>
+              typeof value === "number"
+                ? [
+                    {
+                      name,
+                      value,
+                      minimum: asNumber(asObject(rag.minimum)[name]),
+                    },
+                  ]
+                : [],
+          ),
+          failures: texts(rag.failures),
+          knownMisses: texts(rag.known_misses),
+        }
+      : null,
+    failures: cases
+      .filter((item) => item.state === "failed" || item.state === "flaky")
+      .map((item) => ({
+        name: item.name,
+        suite: item.suite,
+        category: classify(item.message, item.state),
+        message: item.message,
+      }))
+      .sort((a, b) => a.category.localeCompare(b.category)),
+    blocked: cases.filter((item) =>
+      blockedByEnvironment(item.state, item.message),
+    ).length,
+    unhealthy: existsSync(stackStatus)
+      ? unhealthyServices(readFileSync(stackStatus, "utf8"))
+      : [],
+    quarantine: quarantine
+      ? asList(quarantine.entries).map((entry) => ({
+          test: String(entry.test),
+          owner: String(entry.owner),
+          issue: String(entry.issue),
+          due: typeof entry.due === "string" ? entry.due : null,
+          days_left: asNumber(entry.days_left),
+          problem: typeof entry.problem === "string" ? entry.problem : null,
+        }))
+      : null,
   };
 }
 
@@ -264,6 +365,67 @@ const escapeHtml = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+
+const firstLine = (text: string) => {
+  const line = text.split("\n").find((item) => item.trim()) ?? "no message";
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+};
+
+function environmentNotes(data: Dashboard): string[] {
+  const notes: string[] = [];
+  if (data.blocked > 0)
+    notes.push(
+      `${data.blocked} test(s) never ran: something they need was down.`,
+    );
+  if (data.unhealthy.length > 0)
+    notes.push(`Not healthy at the end: ${data.unhealthy.join(", ")}.`);
+  return notes;
+}
+
+function renderFailures(data: Dashboard): string {
+  const notes = environmentNotes(data)
+    .map((note) => `<p>🔴 ${escapeHtml(note)}</p>`)
+    .join("");
+  if (data.failures.length === 0) return `${notes}<p>No test failed.</p>`;
+  return `${notes}<p>A first guess from the failure message. It changes no gate result.</p>
+<table><tr><th>Likely cause</th><th>Test</th><th>Message</th><th>Next step</th></tr>${data.failures
+    .map(
+      (item) =>
+        `<tr><td>${escapeHtml(item.category)}</td><td>${escapeHtml(item.name)}<br><small>${escapeHtml(item.suite)}</small></td><td>${escapeHtml(firstLine(item.message))}</td><td>${escapeHtml(NEXT_STEP[item.category])}</td></tr>`,
+    )
+    .join("")}</table>`;
+}
+
+function renderQuarantine(rows: Quarantined[]): string {
+  if (rows.length === 0) return "<p>No test is quarantined.</p>";
+  return `<table><tr><th>Test</th><th>Owner</th><th>Issue</th><th>Fix by</th><th>State</th></tr>${rows
+    .map((row) => {
+      const issue = /^https:\/\//.test(row.issue)
+        ? `<a href="${escapeHtml(row.issue)}">issue</a>`
+        : "none";
+      const state = row.problem
+        ? `🔴 not excused: ${row.problem}`
+        : `🟠 ${row.days_left ?? "?"} day(s) left`;
+      return `<tr><td>${escapeHtml(row.test)}</td><td>${escapeHtml(row.owner)}</td><td>${issue}</td><td>${escapeHtml(row.due ?? "none")}</td><td>${escapeHtml(state)}</td></tr>`;
+    })
+    .join("")}</table>`;
+}
+
+function renderRag(rag: Rag): string {
+  const failures = rag.failures
+    .map((item) => `<p>🔴 ${escapeHtml(item)}</p>`)
+    .join("");
+  const misses =
+    rag.knownMisses.length > 0
+      ? `<p>Known blind spots: ${escapeHtml(rag.knownMisses.join(", "))}.</p>`
+      : "";
+  return `${failures}<table><tr><th>Metric</th><th class="n">Score</th><th class="n">Minimum</th></tr>${rag.metrics
+    .map(
+      (metric) =>
+        `<tr><td>${escapeHtml(metric.name.replaceAll("_", " "))}</td><td class="n">${metric.value}</td><td class="n">${metric.minimum ?? "none"}</td></tr>`,
+    )
+    .join("")}</table>${misses}`;
+}
 
 const duration = (seconds: number) =>
   seconds >= 60
@@ -336,11 +498,22 @@ export function renderHtml(
       ),
     );
   }
+  if (data.suites.length > 0)
+    parts.push(section("Why tests failed", renderFailures(data)));
+  if (data.quarantine)
+    parts.push(section("Quarantine", renderQuarantine(data.quarantine)));
+  if (data.rag)
+    parts.push(
+      section(
+        `RAG evaluation: ${escapeHtml(data.rag.status)}`,
+        renderRag(data.rag),
+      ),
+    );
   if (options.playwright.length > 0) {
     parts.push(
       section(
         "Browser test reports",
-        `<p>Playwright's own report. The Speedboard tab charts test time; open a test for its step waterfall, and traces when it failed.</p><ul>${options.playwright
+        `<p>Playwright's own report. The Speedboard tab charts test time; open a test for its step waterfall. When a browser test failed, its screenshots, videos and trace are on a page of their own.</p><ul>${options.playwright
           .map(
             (link) =>
               `<li><a href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a></li>`,
@@ -427,6 +600,16 @@ export function renderSummary(data: Dashboard, title: string): string {
   ];
   if (data.unreadable.length > 0)
     lines.push(`🔴 Unreadable reports: ${data.unreadable.join(", ")}`, "");
+  if (data.failures.length > 0) {
+    const counts = new Map<Category, number>();
+    for (const { category } of data.failures)
+      counts.set(category, (counts.get(category) ?? 0) + 1);
+    lines.push(
+      `Likely causes: ${[...counts].map(([name, total]) => `${name} ${total}`).join(", ")}`,
+      "",
+    );
+  }
+  for (const note of environmentNotes(data)) lines.push(`🔴 ${note}`, "");
   if (data.suites.length > 0) {
     // Mermaid breaks on quotes in labels; report names never need them.
     const labels = data.suites.map(
@@ -461,6 +644,14 @@ export function build(options: {
   const playwright = options.links ?? [];
   const reports = join(options.root, "tests/reports");
   if (!options.links && existsSync(reports)) {
+    const failures = "playwright-failures.html";
+    if (existsSync(join(reports, failures))) {
+      cpSync(join(reports, failures), join(copies, failures));
+      playwright.push({
+        label: "Failure screenshots and videos",
+        href: `playwright/${failures}`,
+      });
+    }
     for (const name of readdirSync(reports).sort()) {
       if (
         !name.endsWith("playwright-html") ||

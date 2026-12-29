@@ -16,6 +16,8 @@ class ApiClient:
         default_factory=lambda: os.getenv("API_BASE_URL", "http://localhost:8000")
     )
     token: str | None = None
+    #: The tenant of the last sign-in, for checks against the database.
+    tenant_id: str | None = None
 
     def health(self) -> bool:
         try:
@@ -36,6 +38,7 @@ class ApiClient:
         )
         response.raise_for_status()
         self.token = str(response.json()["access_token"])
+        self.tenant_id = user.tenant_id
         return self.token
 
     def upload_document(
@@ -120,9 +123,18 @@ class ApiClient:
         )
 
     def list_audit_logs(
-        self, *, document_id: str | None = None, action: str | None = None
+        self,
+        *,
+        document_id: str | None = None,
+        action: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str] = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit:
+            params["limit"] = str(limit)
         if document_id:
             params["document_id"] = document_id
         if action:

@@ -43,6 +43,8 @@ export const PROTECTED: string[] = [
   "scripts/security/**",
   "scripts/hooks/**",
   "tests/gates/**",
+  // Quarantine and sharding rules; their JSON data changes routinely.
+  "tests/testops/*.py",
   "tests/chaos/run-scenarios.sh",
   "tests/performance/k6/**",
   ".pre-commit-config.yaml",

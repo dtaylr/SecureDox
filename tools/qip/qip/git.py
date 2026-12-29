@@ -73,7 +73,7 @@ def resolve(repo: str, base: str, head: str) -> tuple[str, str, str | None]:
     return base, actual_head, merge
 
 
-def _symbols(path: str, source: str) -> list[ChangedSymbol]:
+def symbols_in(path: str, source: str) -> list[ChangedSymbol]:
     patterns = [
         (r"(?:def|async\s+def)\s+(\w+)", "function"),
         (r"(?:class|interface|type)\s+(\w+)", "type"),
@@ -110,7 +110,7 @@ def analyze(repo: str, base: str, head: str) -> ChangeSet:
             old, kind = None, {"A": ChangeKind.added, "M": ChangeKind.modified, "D": ChangeKind.deleted}.get(status[:1], ChangeKind.modified)
         additions, deletions = stats.get(path, (0, 0))
         classifications = classify(path)
-        files.append(ChangedFile(path=path, old_path=old, kind=kind, additions=additions, deletions=deletions, symbols=_symbols(path, sources.get(path, "")), classifications=classifications))
+        files.append(ChangedFile(path=path, old_path=old, kind=kind, additions=additions, deletions=deletions, symbols=symbols_in(path, sources.get(path, "")), classifications=classifications))
     return ChangeSet(base=base, head=head, merge_base=merge, files=files, summary=f"{len(files)} changed file(s), {sum(f.additions for f in files)} additions, {sum(f.deletions for f in files)} deletions")
 
 

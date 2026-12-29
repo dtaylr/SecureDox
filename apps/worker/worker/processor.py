@@ -41,6 +41,7 @@ from securedox_shared import (
     AuditAction,
     DocumentStatus,
     ExtractionResult,
+    FieldSource,
     IntakeJob,
     can_transition,
 )
@@ -276,7 +277,7 @@ class DocumentProcessor:
             confidence = extraction.confidences.get(name, 0.0)
             if (field := existing.get(name)) is not None:
                 # A human correction outranks a re-extraction.
-                if field.original_value is not None:
+                if field.source == FieldSource.MANUAL:
                     continue
                 field.value = value
                 field.confidence = confidence

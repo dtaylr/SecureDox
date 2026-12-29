@@ -36,11 +36,12 @@ class FieldRule:
 
 
 # Common building blocks -----------------------------------------------------
-_SSN = r"^\d{3}-\d{2}-\d{4}$"
-_CURRENCY = r"^\$?\d{1,3}(,\d{3})*(\.\d{2})?$"
-_POLICY = r"^[A-Z]{2,4}-\d{6,10}$"
-_MRN = r"^MRN\d{7}$"
-_DATE = r"^\d{4}-\d{2}-\d{2}$"
+# [0-9], not \d: \d also accepts digits of other scripts.
+_SSN = r"^[0-9]{3}-[0-9]{2}-[0-9]{4}$"
+_CURRENCY = r"^\$?[0-9]{1,3}(,[0-9]{3})*(\.[0-9]{2})?$"
+_POLICY = r"^[A-Z]{2,4}-[0-9]{6,10}$"
+_MRN = r"^MRN[0-9]{7}$"
+_DATE = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
 
 RULE_CATALOGUE: dict[DocumentType, tuple[FieldRule, ...]] = {
@@ -142,7 +143,7 @@ RULE_CATALOGUE: dict[DocumentType, tuple[FieldRule, ...]] = {
             "provider_npi",
             Severity.HIGH,
             "Provider NPI must be 10 digits",
-            pattern=r"^\d{10}$",
+            pattern=r"^[0-9]{10}$",
         ),
     ),
     DocumentType.ONBOARDING: (
@@ -167,7 +168,8 @@ RULE_CATALOGUE: dict[DocumentType, tuple[FieldRule, ...]] = {
             "email",
             Severity.HIGH,
             "A valid work email is required",
-            pattern=r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$",
+            # Domain names are not case-sensitive.
+            pattern=r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$",
         ),
         FieldRule(
             "ONB-004",

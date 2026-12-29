@@ -150,7 +150,9 @@ gate table uses the same markers, and an area the change does not touch
 reads "⚪ not needed", not "pass".
 
 "Unit line coverage" is informational: it shows the line rate from
-`reports/coverage-unit.xml` (merge gate unit job) and has no threshold.
+`reports/coverage-unit.xml`. The threshold is enforced earlier, by the merge
+gate unit job: 82% of lines and branches together (`fail_under` in
+`pyproject.toml`).
 
 ### Timestamps
 
@@ -195,8 +197,11 @@ own charts are on its Speedboard tab (the stopwatch icon).
   rate, latency, queue depth, access denials, audit events and alerts. A gap in
   a line is a service that was down, which the chaos scenarios cause. The data
   is `reports/metrics.json`, in the run's zipped evidence artifact.
-- Traces and screenshots of failed browser tests are only in the zipped
-  `merge-gate-evidence` artifact.
+- When an end-to-end test fails or is flaky, "Failure screenshots and videos" is
+  linked too, on the dashboard and on the run's Summary page. It is one page with
+  the screenshots, videos and traces inside it, written by
+  `tests/e2e/reporters/failure-media.ts`. Above 60 MB it leaves out traces first,
+  then videos, and says so. The zipped `merge-gate-evidence` artifact has them all.
 - Locally: `node --experimental-strip-types scripts/reporting/build-dashboard.ts`
   writes `reports/dashboard/index.html` from the reports you already have. With
   the stack up, run `python3 scripts/reporting/export-metrics.py` first to
@@ -325,7 +330,8 @@ P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
 
 The scenarios stop, kill and recreate services, so they only run with
 `SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
-All of them run last in the release lane, on every push to `main`. A PR that
+All of them run in the release lane, on every push to `main`: three shards, each
+with its own stack, beside the other release evidence. A PR that
 touches `extended_chaos` runs two of them, in a job of their own beside the
 evidence job, to keep the merge gate under 10 minutes: a worker killed with a
 job in flight, and Redis stopped during an upload. Those are the two faults
@@ -600,8 +606,8 @@ Settings > Code security.
   spec in three browsers). One flaky test is 33%, over the 2% limit, so the
   rate is a coarse tripwire, not a statistic. It gets meaningful as the
   suite grows.
-- Unit coverage is displayed but has no threshold, and
-  `scripts/check-coverage-regression.ts` is not run by any workflow.
+- `scripts/check-coverage-regression.ts` is not run by any workflow; the
+  unit coverage minimum is `fail_under` in `pyproject.toml`.
 - Scan results are not uploaded as SARIF, so the repository Security >
   Code scanning tab stays empty; read the `security-evidence` artifact.
 - The capacity ceiling is measured nightly on a 4-vCPU CI runner

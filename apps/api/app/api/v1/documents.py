@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from sqlalchemy import select
@@ -75,6 +76,38 @@ async def _read_bounded(upload: UploadFile, limit: int) -> bytes:
             raise PayloadTooLargeError(f"The file exceeds the {limit} byte limit.")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def _lock_unsubmitted(session: AsyncSession, document: Document) -> None:
+    """Lock the document for this request, and refuse if it has been submitted.
+
+    A submission attests to the values as they stood, so it is final. The lock
+    makes a simultaneous edit or second submission wait for the first request to
+    commit, and then see its audit event.
+    """
+    await session.refresh(document, with_for_update=True)
+    submitted = (
+        await session.execute(
+            select(AuditEvent.id)
+            .where(
+                AuditEvent.tenant_id == document.tenant_id,
+                AuditEvent.document_id == document.id,
+                AuditEvent.action == AuditAction.DOCUMENT_SUBMITTED,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if submitted is not None:
+        raise InvalidStateTransitionError("This document has already been submitted.")
+
+
+def _attachment(filename: str) -> str:
+    """Content-Disposition for a stored name. Headers are ASCII, so any other
+    name is sent in the RFC 5987 form beside an ASCII fallback."""
+    if filename.isascii():
+        return f'attachment; filename="{filename}"'
+    fallback = filename.encode("ascii", "replace").decode().replace("?", "_")
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
 @router.post(
@@ -176,7 +209,7 @@ async def download_document(
         content=content,
         media_type=document.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{document.original_filename}"',
+            "Content-Disposition": _attachment(document.original_filename),
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -202,31 +235,14 @@ async def correct_field(
     """
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
+    await _lock_unsubmitted(session, document)
 
-    field = next(
-        (f for f in document.extracted_fields if f.field_name == correction.field_name),
-        None,
-    )
-    if field is None:
-        raise NotFoundError(f"No extracted field named {correction.field_name!r}.")
-    if document.status == DocumentStatus.QUARANTINED:
-        raise ValidationError("A quarantined document cannot be edited.")
-
-    if field.original_value is None:
-        field.original_value = field.value
-    field.value = correction.value
-    field.source = FieldSource.MANUAL
-    field.is_pii = ExtractedField.flag_pii(field.field_name)
-
-    await AuditService(session).record(
-        action=AuditAction.FIELD_CORRECTED,
-        tenant_id=principal.tenant_id,
+    field = await _apply_field_correction(
+        session=session,
+        principal=principal,
         correlation_id=correlation_id,
-        actor=principal.subject,
-        document_id=document.id,
-        # The new value is deliberately absent: `reason` explains the change,
-        # and the value itself is frequently the PII we are trying not to log.
-        detail={"field_name": field.field_name, "reason": correction.reason},
+        document=document,
+        correction=correction,
     )
 
     out = ExtractedFieldOut.model_validate(field)
@@ -250,7 +266,9 @@ async def _apply_field_correction(
     if document.status == DocumentStatus.QUARANTINED:
         raise ValidationError("A quarantined document cannot be edited.")
 
-    if field.original_value is None:
+    # Only the first correction replaces what OCR read. OCR may have read nothing,
+    # so an empty original does not mean "not corrected yet".
+    if field.source != FieldSource.MANUAL:
         field.original_value = field.value
     field.value = correction.value
     field.source = FieldSource.MANUAL
@@ -262,6 +280,8 @@ async def _apply_field_correction(
         correlation_id=correlation_id,
         actor=principal.subject,
         document_id=document.id,
+        # The new value is deliberately absent: `reason` explains the change,
+        # and the value itself is frequently the PII we are trying not to log.
         detail={"field_name": field.field_name, "reason": correction.reason},
     )
     return field
@@ -282,6 +302,7 @@ async def review_document(
     """Apply bounded reviewer corrections without final submission."""
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
+    await _lock_unsubmitted(session, document)
 
     if document.status not in (
         DocumentStatus.REVIEW_REQUIRED,
@@ -324,20 +345,7 @@ async def submit_reviewed_document(
     """Record reviewer submission after OCR and validation have completed."""
     repo = DocumentRepository(session)
     document = await repo.get(document_id, tenant_id=principal.tenant_id)
-
-    already_submitted = (
-        await session.execute(
-            select(AuditEvent.id)
-            .where(
-                AuditEvent.tenant_id == principal.tenant_id,
-                AuditEvent.document_id == document.id,
-                AuditEvent.action == AuditAction.DOCUMENT_SUBMITTED,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if already_submitted is not None:
-        raise InvalidStateTransitionError("This document has already been submitted.")
+    await _lock_unsubmitted(session, document)
 
     if document.status not in (
         DocumentStatus.REVIEW_REQUIRED,

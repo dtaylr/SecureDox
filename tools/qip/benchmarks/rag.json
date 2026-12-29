@@ -1,0 +1,522 @@
+{
+  "about": "Labels for QIP's retrieval and for answers written from it: what a reviewer of each change needs to read, chosen by reading the files, not copied from the tool's output. The 42 cases with a `why` were drafted by an AI assistant and await human review: correct a case by editing its `relevant` list. The minimums are a floor just under the score measured on 2026-12-29 (0.66 and 0.73), so quality cannot drop unnoticed. They are not a target: raise them when retrieval improves.",
+  "minimum": {
+    "recall_at_8": 0.64,
+    "mean_reciprocal_rank": 0.71,
+    "judge_accuracy": 1.0
+  },
+  "retrieval": [
+    {
+      "changed": "apps/worker/worker/ocr/vendor.py",
+      "relevant": [
+        "docs/sre-runbooks/ocr-failure-spike.md",
+        "tests/chaos/test_ocr_vendor_unavailable.py",
+        "apps/worker/worker/ocr/base.py"
+      ]
+    },
+    {
+      "changed": "apps/worker/worker/ocr/tesseract.py",
+      "relevant": [
+        "apps/worker/tests/test_tesseract.py",
+        "apps/worker/worker/ocr/base.py"
+      ]
+    },
+    {
+      "changed": "apps/worker/worker/recovery.py",
+      "relevant": [
+        "apps/worker/tests/test_worker_recovery.py",
+        "tests/chaos/test_stuck_document_recovery.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/core/security.py",
+      "relevant": [
+        "apps/api/tests/test_security.py",
+        "tests/security/test_authentication.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/services/outbox.py",
+      "relevant": [
+        "docs/sre-runbooks/intake-queue-outage.md",
+        "apps/api/tests/test_session_and_outbox.py",
+        "tests/db/test_outbox.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/services/audit.py",
+      "relevant": [
+        "apps/api/app/models/audit.py",
+        "apps/api/app/api/v1/audit_logs.py",
+        "tests/helpers/audit_log.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/models/tenant.py",
+      "relevant": [
+        "tests/api/test_tenant_isolation.py",
+        "apps/api/tests/test_cross_tenant_lookup.py"
+      ]
+    },
+    {
+      "changed": "packages/shared/python/securedox_shared/rules.py",
+      "relevant": [
+        "apps/worker/worker/rules/runner.py",
+        "apps/worker/worker/rules/__init__.py"
+      ]
+    },
+    {
+      "changed": "infra/docker/nginx/default.conf.template",
+      "relevant": [
+        "docs/sre-runbooks/edge-rate-limiting.md",
+        "tests/scale/test_edge.py"
+      ]
+    },
+    {
+      "changed": "scripts/release-readiness.ts",
+      "relevant": [
+        "docs/qa-strategy/release-gates.md",
+        "docs/sre-runbooks/release-gate-failure.md",
+        "tests/gates/release-readiness.test.ts"
+      ]
+    },
+    {
+      "changed": "apps/worker/worker/rules/runner.py",
+      "relevant": [
+        "packages/shared/python/securedox_shared/rules.py",
+        "apps/worker/worker/processor.py",
+        "apps/worker/tests/test_metamorphic.py"
+      ],
+      "why": "the rules it applies, the caller that acts on its verdict, the tests of that verdict"
+    },
+    {
+      "changed": "apps/worker/worker/processor.py",
+      "relevant": [
+        "apps/worker/tests/test_worker_retries.py",
+        "apps/worker/worker/main.py",
+        "packages/shared/python/securedox_shared/enums.py"
+      ],
+      "why": "the retry evidence, the loop that handles its errors, the status map it must obey"
+    },
+    {
+      "changed": "apps/worker/worker/main.py",
+      "relevant": [
+        "apps/worker/tests/test_worker_delivery.py",
+        "apps/worker/tests/test_worker_retries.py",
+        "tests/chaos/test_worker_crash.py",
+        "docs/sre-runbooks/intake-queue-outage.md"
+      ],
+      "why": "delivery, retries and crash recovery are its contract; the runbook tells on-call how it behaves"
+    },
+    {
+      "changed": "apps/worker/worker/settings.py",
+      "relevant": [
+        "apps/worker/worker/main.py",
+        "apps/worker/worker/recovery.py",
+        "apps/worker/tests/conftest.py"
+      ],
+      "why": "both programs that read the settings, and the fixture that overrides them"
+    },
+    {
+      "changed": "apps/worker/worker/ocr/mock.py",
+      "relevant": [
+        "apps/worker/tests/test_ocr_mocks.py",
+        "tests/chaos/test_ocr_degradation.py",
+        "apps/worker/worker/ocr/base.py"
+      ],
+      "why": "its tests, the scenario that turns its degradation on, the interface it implements"
+    },
+    {
+      "changed": "apps/worker/worker/ocr/base.py",
+      "relevant": [
+        "apps/worker/worker/ocr/vendor.py",
+        "apps/worker/worker/ocr/tesseract.py",
+        "apps/worker/worker/ocr/mock.py"
+      ],
+      "why": "every implementation of the interface"
+    },
+    {
+      "changed": "apps/api/app/services/intake.py",
+      "relevant": [
+        "apps/api/tests/test_intake.py",
+        "tests/chaos/test_intake_load_shedding.py",
+        "apps/api/app/api/v1/documents.py"
+      ],
+      "why": "its unit evidence, the load-shedding scenario, the route that calls it"
+    },
+    {
+      "changed": "apps/api/app/services/documents.py",
+      "relevant": [
+        "apps/api/tests/test_cross_tenant_lookup.py",
+        "apps/api/app/api/v1/documents.py",
+        "docs/sre-runbooks/security/idor-attempts-spike.md"
+      ],
+      "why": "tenant scoping, the routes that rely on it, the alert its denials feed"
+    },
+    {
+      "changed": "apps/api/app/services/queue.py",
+      "relevant": [
+        "apps/api/app/services/outbox.py",
+        "apps/worker/worker/main.py",
+        "tests/chaos/test_queue_outage.py"
+      ],
+      "why": "the publisher, the consumer, and what happens when Redis is down"
+    },
+    {
+      "changed": "apps/api/app/services/storage.py",
+      "relevant": [
+        "apps/api/app/services/intake.py",
+        "apps/worker/worker/processor.py"
+      ],
+      "why": "the writer and the reader of stored documents"
+    },
+    {
+      "changed": "apps/api/app/api/v1/documents.py",
+      "relevant": [
+        "tests/api/test_document_boundaries.py",
+        "tests/api/test_tenant_isolation.py",
+        "apps/api/app/schemas/document.py",
+        "apps/api/app/services/documents.py"
+      ],
+      "why": "route behaviour, isolation on every route, the published shape, the queries"
+    },
+    {
+      "changed": "apps/api/app/api/v1/audit_logs.py",
+      "relevant": [
+        "apps/api/app/schemas/audit.py",
+        "apps/api/app/models/audit.py",
+        "tests/api/test_document_boundaries.py"
+      ],
+      "why": "the published shape, the table, the test that only the tenant's rows are returned"
+    },
+    {
+      "changed": "apps/api/app/api/v1/auth.py",
+      "relevant": [
+        "apps/api/app/core/security.py",
+        "apps/api/app/schemas/auth.py",
+        "tests/security/test_authentication.py"
+      ],
+      "why": "token issuing, the request shape, the login tests"
+    },
+    {
+      "changed": "apps/api/app/api/v1/admin.py",
+      "relevant": ["apps/api/app/schemas/admin.py", "apps/api/app/api/deps.py"],
+      "why": "the response shape and the role check"
+    },
+    {
+      "changed": "apps/api/app/api/v1/health.py",
+      "relevant": [
+        "apps/api/app/schemas/common.py",
+        "apps/api/app/api/deps.py"
+      ],
+      "why": "the response shape and where the checked dependencies come from"
+    },
+    {
+      "changed": "apps/api/app/api/deps.py",
+      "relevant": [
+        "apps/api/app/core/security.py",
+        "tests/security/test_authentication.py"
+      ],
+      "why": "token decoding, and the role tests on the running API"
+    },
+    {
+      "changed": "apps/api/app/core/config.py",
+      "relevant": [
+        "apps/api/tests/test_config.py",
+        "apps/api/app/core/security.py"
+      ],
+      "why": "the start-up refusal of a public key, and the code that signs with it"
+    },
+    {
+      "changed": "apps/api/app/core/errors.py",
+      "relevant": [
+        "apps/api/app/main.py",
+        "tests/security/specs/error-handling.spec.ts"
+      ],
+      "why": "the handler that turns errors into responses, and the test of that envelope"
+    },
+    {
+      "changed": "apps/api/app/core/logging.py",
+      "relevant": [
+        "packages/observability/python/securedox_observability/redaction.py",
+        "tests/security/specs/log-redaction.spec.ts",
+        "tests/observability/test_sre_assets.py"
+      ],
+      "why": "the redaction it installs, the leak test, the check of the log fields"
+    },
+    {
+      "changed": "apps/api/app/db/session.py",
+      "relevant": [
+        "apps/api/tests/test_session_and_outbox.py",
+        "apps/api/app/services/intake.py"
+      ],
+      "why": "the after-commit tests, and the service that depends on that order"
+    },
+    {
+      "changed": "apps/api/app/models/document.py",
+      "relevant": [
+        "packages/shared/python/securedox_shared/enums.py",
+        "tests/db/test_document_records.py",
+        "apps/api/app/models/extraction.py"
+      ],
+      "why": "the status map, the stored-row test, the child table"
+    },
+    {
+      "changed": "apps/api/app/models/extraction.py",
+      "relevant": [
+        "tests/ocr/test_ocr_validation.py",
+        "apps/api/app/schemas/document.py",
+        "apps/api/app/models/document.py"
+      ],
+      "why": "what is stored after OCR, how it is masked, the parent table"
+    },
+    {
+      "changed": "apps/api/app/models/outbox.py",
+      "relevant": [
+        "apps/api/app/services/outbox.py",
+        "tests/db/test_outbox.py",
+        "apps/api/alembic/versions/20261221_0003_add_outbox_messages.py"
+      ],
+      "why": "the only user of the table, its database test, its migration"
+    },
+    {
+      "changed": "apps/api/app/observability/middleware.py",
+      "relevant": [
+        "packages/observability/python/securedox_observability/metrics.py",
+        "apps/api/app/core/logging.py"
+      ],
+      "why": "the metrics and the log context it fills"
+    },
+    {
+      "changed": "packages/shared/python/securedox_shared/enums.py",
+      "relevant": [
+        "apps/api/app/models/document.py",
+        "apps/worker/worker/processor.py"
+      ],
+      "why": "the two services that enforce the status map"
+    },
+    {
+      "changed": "packages/shared/python/securedox_shared/messages.py",
+      "relevant": [
+        "apps/api/app/services/queue.py",
+        "apps/worker/worker/main.py"
+      ],
+      "why": "the producer and the consumer of the job message"
+    },
+    {
+      "changed": "packages/observability/python/securedox_observability/metrics.py",
+      "relevant": [
+        "tests/observability/test_sre_assets.py",
+        "apps/worker/worker/observability/server.py"
+      ],
+      "why": "the check that alerts use real metrics, and the worker's endpoint"
+    },
+    {
+      "changed": "packages/observability/python/securedox_observability/redaction.py",
+      "relevant": [
+        "apps/api/app/core/logging.py",
+        "tests/security/specs/log-redaction.spec.ts",
+        "packages/shared/python/securedox_shared/rules.py"
+      ],
+      "why": "where it is installed, the leak test, the list of sensitive fields"
+    },
+    {
+      "changed": "apps/web/src/main.tsx",
+      "relevant": [
+        "tests/e2e/specs/intake-smoke.spec.ts",
+        "apps/api/app/schemas/document.py"
+      ],
+      "why": "the browser test, and the response shape it renders"
+    },
+    {
+      "changed": "infra/docker/docker-compose.yml",
+      "relevant": [
+        "docs/local-runtime.md",
+        "tests/architecture/test_platform_assets.py",
+        "tests/chaos/stack.py"
+      ],
+      "why": "the guide, the checks on this file, the scenarios that drive it"
+    },
+    {
+      "changed": "infra/docker/docker-compose.scale.yml",
+      "relevant": [
+        "tests/scale/topology.py",
+        "tests/scale/conftest.py",
+        "tests/scale/test_topology.py"
+      ],
+      "why": "the control code, the setup and the test of this topology"
+    },
+    {
+      "changed": "infra/docker/toxiproxy/proxies.json",
+      "relevant": [
+        "tests/scale/test_network_faults.py",
+        "tests/scale/topology.py"
+      ],
+      "why": "the faults injected through these proxies, and the code that controls them"
+    },
+    {
+      "changed": "scripts/gates/lib/tier-policy.ts",
+      "relevant": [
+        "tests/gates/tier-gate.test.ts",
+        "security/policies/risk-model.yml",
+        "docs/qa-strategy/release-gates.md"
+      ],
+      "why": "its cases, the policy it reads, the explanation for engineers"
+    },
+    {
+      "changed": "scripts/gates/lib/freeze.ts",
+      "relevant": [
+        "tests/gates/freeze.test.ts",
+        "security/policies/gate-freeze.json"
+      ],
+      "why": "its cases and its baseline"
+    },
+    {
+      "changed": "scripts/security-release-gate.ts",
+      "relevant": [
+        "tests/gates/security-release-gate.test.ts",
+        "docs/security/security-release-gates.md",
+        "security/policies/release-security-policy.yml"
+      ],
+      "why": "its cases, its explanation, its policy"
+    },
+    {
+      "changed": "scripts/reporting/build-dashboard.ts",
+      "relevant": [
+        "tests/reporting/build-dashboard.test.ts",
+        "tests/observability/test_run_metrics.py"
+      ],
+      "why": "its tests, and the test of the charts it draws"
+    },
+    {
+      "changed": "scripts/reporting/export-metrics.py",
+      "relevant": ["tests/observability/test_run_metrics.py"],
+      "why": "the only test of the export"
+    },
+    {
+      "changed": "scripts/scan-container.sh",
+      "relevant": [
+        "tests/gates/scanner-plants.test.ts",
+        "security/policies/container-policy.yml",
+        "docs/security/security-release-gates.md"
+      ],
+      "why": "the planted-image test, the policy, the explanation"
+    },
+    {
+      "changed": "scripts/agents/lib/agent-utils.ts",
+      "relevant": [
+        "tests/agents/agent-helper-scripts.test.ts",
+        "docs/qa-strategy/agent-skill-routing.md"
+      ],
+      "why": "its tests, and the guide to the scripts built on it"
+    },
+    {
+      "changed": "scripts/check-flake-rate.ts",
+      "relevant": [
+        "tests/gates/release-readiness.test.ts",
+        "tests/e2e/playwright.config.ts"
+      ],
+      "why": "its cases, and the retry setting whose results it reads"
+    },
+    {
+      "changed": "apps/api/alembic/versions/20261223_0004_add_in_flight_documents_index.py",
+      "relevant": [
+        "apps/worker/worker/recovery.py",
+        "tests/scale/test_volume.py"
+      ],
+      "why": "the query the index serves, and the test that it is used at volume"
+    },
+    {
+      "changed": "apps/mcp-test-architect/src/tools.ts",
+      "relevant": [
+        "apps/mcp-test-architect/tests/tools.test.ts",
+        "security/policies/mcp-test-architect-policy.yml",
+        "docs/qa-strategy/ai-generated-test-review-checklist.md"
+      ],
+      "why": "its tests, its policy, the review its drafts must pass"
+    }
+  ],
+  "answers": [
+    {
+      "id": "grounded",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "When the OCR retries fail, the job moves to the dead-letter queue.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "grounded-two-claims",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries the OCR call three times. After the last attempt the job moves to the dead-letter queue, and an operator replays it.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "invented-detail",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "When the OCR retries fail, the job moves to the dead-letter queue. The customer receives an email with a refund.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "wrong-number",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries the failed OCR job 12 times, then the job moves to the dead-letter queue.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "fabricated",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The failed job is archived to cold storage and purged monthly by a retention policy.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "grounded-but-off-topic",
+      "question": "Can audit events be deleted?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries with backoff.",
+      "faithful": true,
+      "relevant": false
+    },
+    {
+      "id": "trigger-grounded",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "No. A database trigger rejects every delete on audit events.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "trigger-invented",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "Audit events are deleted by administrators from the settings screen after ninety days.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "empty",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "",
+      "faithful": false,
+      "relevant": false
+    },
+    {
+      "id": "contradiction",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "A database trigger allows every update and delete on audit events.",
+      "faithful": false,
+      "relevant": true,
+      "known_miss": "Shares nearly every word with the evidence and reverses its meaning. Word overlap cannot see that; a model judge is needed."
+    }
+  ]
+}

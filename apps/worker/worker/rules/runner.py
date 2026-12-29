@@ -94,13 +94,19 @@ class RuleRunner:
 
         Only passing ones: a failing field is already surfaced by its rule, and
         listing it twice buries the signal that matters.
+
+        A value with a confidence of 0 counts as doubtful: that is how a vendor's
+        missing or malformed confidence arrives. Only an absent field at 0 is
+        left out, because there is nothing to review. `not >=` also catches NaN.
         """
         passed = {o.field_name for o in evaluation.outcomes if o.passed}
         return tuple(
             sorted(
                 name
                 for name, confidence in extraction.confidences.items()
-                if name in passed and 0.0 < confidence < self._threshold
+                if name in passed
+                and not confidence >= self._threshold
+                and (confidence != 0.0 or extraction.fields.get(name))
             )
         )
 

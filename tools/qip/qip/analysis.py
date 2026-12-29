@@ -6,7 +6,7 @@ import posixpath
 import subprocess
 import ast
 import json
-import shutil
+import sys
 import tempfile
 from collections import defaultdict, deque
 from pathlib import Path
@@ -14,10 +14,6 @@ from pathlib import Path
 from .git import GitError, list_files, read_blobs
 from .models import DependencyEdge, DependencyGraph, EvidenceRecord, ImpactedComponent, TestInventory, TestMapping
 
-
-IMPORT = re.compile(
-    r"(?:\bfrom\s*[\"']([^\"']+)[\"']|\bimport\s*[\"']([^\"']+)[\"']|\brequire\(\s*[\"']([^\"']+)[\"']\s*\)|\bimport\s*\(\s*[\"']([^\"']+)[\"']\s*\)|\bfrom\s+([A-Za-z_][\w.]*)\s+import|\bimport\s+([A-Za-z_][\w.]*))"
-)
 
 SKIP_DIRS = {".git", ".venv", ".qip-venv", "node_modules", "dist", "build", ".pytest_cache", "__pycache__", ".mypy_cache"}
 
@@ -43,28 +39,59 @@ def _module(path: str) -> str:
     return path.rsplit(".", 1)[0] if Path(path).suffix in {'.py', '.ts', '.tsx', '.js', '.jsx'} else path
 
 
-def _resolve_import(source_path: str, target: str, modules: dict[str, str]) -> str | None:
-    """Resolve the common Python/TS import forms without pretending this is a compiler."""
-    source_dir = Path(source_path).parent.as_posix()
-    candidates: list[str] = []
-    if target.startswith("."):
-        candidates.append(Path(source_dir, target).as_posix())
-    elif target.startswith("@/"):
-        candidates.append(target[2:])
-    else:
-        candidates.append(target.replace(".", "/"))
-        candidates.append(target)
-    for candidate in candidates:
-        candidate = posixpath.normpath(candidate)
-        stem = candidate.rsplit(".", 1)[0] if candidate.rsplit("/", 1)[-1].count(".") else candidate
-        for suffix in ("", ".py", ".ts", ".tsx", ".js", ".jsx"):
-            module = stem + suffix
-            if module in modules:
-                return modules[module]
-        for module, path in modules.items():
-            if module.endswith("/" + stem) or module == stem:
-                return path
-    return None
+def _resolve_import(source: str, level: int, target: str, modules: set[str]) -> str | None:
+    """The repository module a Python import names, or None for one outside it.
+
+    `source` is the importing file, `level` its number of leading dots and
+    `modules` every Python module as a path without its extension.
+    """
+    parts = target.split(".") if target else []
+
+    def at(directory: str) -> str | None:
+        name = "/".join([*([directory] if directory else []), *parts])
+        return next((found for found in (name, f"{name}/__init__" if name else "__init__") if found in modules), None)
+
+    here = posixpath.dirname(source)
+    if level:
+        for _ in range(level - 1):
+            here = posixpath.dirname(here)
+        return at(here)
+    # A script imports its neighbours, but inside a package `import json` is the
+    # standard library's. Everything else starts at an import root, which is a
+    # directory that is not itself a package.
+    standard = parts[0] in sys.stdlib_module_names
+    if (beside := at(here)) and not (standard and f"{here}/__init__" in modules):
+        return beside
+    if standard:
+        return None
+    tail = "/".join(parts)
+    found = []
+    for module in modules:
+        name = module.removesuffix("/__init__")
+        if name == tail or name.endswith(f"/{tail}"):
+            start = name[: -len(tail)].rstrip("/")
+            if f"{start}/__init__" not in modules:
+                found.append((-len(posixpath.commonpath([start, here])) if start and here else 0, module))
+    return min(found)[1] if found else None
+
+
+def _python_imports(tree: ast.AST, source: str, modules: set[str]) -> tuple[set[str], set[str]]:
+    """Modules a Python file imports, and its relative imports that lead nowhere."""
+    found: set[str] = set()
+    missing: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(hit for alias in node.names if (hit := _resolve_import(source, 0, alias.name, modules)))
+        elif isinstance(node, ast.ImportFrom):
+            package = _resolve_import(source, node.level, node.module or "", modules)
+            for alias in node.names:
+                # `from package import name`: a module of the package, or something it defines.
+                name = f"{node.module}.{alias.name}" if node.module else alias.name
+                if hit := _resolve_import(source, node.level, name, modules) or package:
+                    found.add(hit)
+                elif node.level:
+                    missing.add("." * node.level + name)
+    return found, missing
 
 
 def _read_all(paths: list[Path], root: Path, revision: str | None) -> dict[Path, str]:
@@ -110,8 +137,16 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
     for source_path, target_path in ts_result['edges']:
         source, target = _module(source_path), _module(target_path)
         edges.append(DependencyEdge(source=source, target=target)); reverse[target].add(source)
-    unresolved.extend(ts_result['unresolved'])
+    # The compiler is given only code, so a stylesheet or data file it cannot
+    # find is missing only if the repository does not have it either.
+    tracked = set(list_files(root, revision)) if revision and ts_result['unresolved'] else set()
+    for entry in ts_result['unresolved']:
+        importer, _, target = entry.partition(' -> ')
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(importer), target))
+        if not (name in tracked if revision else (root / name).is_file()):
+            unresolved.append(entry)
     py_files = [p for p in files if p.suffix == '.py']
+    py_modules = {_module(p.relative_to(root).as_posix()) for p in py_files}
     py_sources = _read_all(py_files, root, revision)
     for path in py_files:
         rel = str(path.relative_to(root)).replace("\\", "/")
@@ -121,21 +156,10 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
             tree = ast.parse(text, filename=rel)
         except SyntaxError:
             unresolved.append(f'{rel} -> invalid Python syntax'); continue
-        imports = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imports.extend(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                prefix = '.' * node.level + (node.module or '')
-                imports.extend([prefix, *[prefix + ('.' if node.module else '') + alias.name for alias in node.names]] if node.level else [prefix])
-        for target in imports:
-            resolved = _resolve_import(rel, target, modules)
-            if resolved:
-                target_module = _module(resolved)
-                edges.append(DependencyEdge(source=source, target=target_module))
-                reverse[target_module].add(source)
-            elif target.startswith(".") or target.startswith("@/"):
-                unresolved.append(f"{rel} -> {target}")
+        found, missing = _python_imports(tree, rel, py_modules)
+        for target in sorted(found - {source}):
+            edges.append(DependencyEdge(source=source, target=target)); reverse[target].add(source)
+        unresolved.extend(f"{rel} -> {target}" for target in sorted(missing))
     changed_modules = {_module(p) for p in changed if Path(p).suffix in {'.py', '.ts', '.tsx', '.js', '.jsx'} and _module(p) in modules}
     impacted = set(changed_modules)
     paths: list[list[str]] = []
@@ -149,6 +173,25 @@ def dependencies(repo: str, changed: list[str], revision: str | None = None) -> 
             if consumer not in seen:
                 seen.add(consumer); impacted.add(consumer); queue.append((consumer, new_path))
     return DependencyGraph(nodes=sorted(modules), edges=edges, impacted_components=sorted(impacted), dependency_paths=paths[:100], unresolved=sorted(set(unresolved)))
+
+
+def neighbours(graph: DependencyGraph, changed: list[str]) -> dict[str, set[str]]:
+    """For each changed path, the modules that import it or that it imports. A
+    package's `__init__` is looked through to the modules it re-exports."""
+    imports: dict[str, set[str]] = defaultdict(set)
+    importers: dict[str, set[str]] = defaultdict(set)
+    for edge in graph.edges:
+        imports[edge.source].add(edge.target)
+        importers[edge.target].add(edge.source)
+    near = {}
+    for path in changed:
+        module = _module(path)
+        near[path] = set()
+        for side in (imports, importers):
+            direct = side.get(module, set())
+            near[path] |= direct.union(*(side.get(name, set()) for name in direct if name.endswith("/__init__")))
+        near[path].discard(module)
+    return near
 
 
 def discover_tests(repo: str, graph: DependencyGraph, revision: str | None = None, patterns: list[str] | None = None) -> tuple[TestInventory, list[TestMapping]]:

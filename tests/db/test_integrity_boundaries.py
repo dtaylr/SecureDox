@@ -21,7 +21,7 @@ def test_document_row_created_after_upload(admin_api: ApiClient) -> None:
     row = get_document(str(upload["id"]))
 
     assert row is not None
-    assert row["tenant_id"] == "acme-lending"
+    assert row["tenant_id"] == admin_api.tenant_id
     assert row["original_filename"] == fixture.filename
     # The upload commits the row as QUEUED. The worker may already have moved
     # it on by the time this query runs (mock OCR takes milliseconds), so the
@@ -61,7 +61,7 @@ def test_duplicate_hash_is_rejected(admin_api: ApiClient) -> None:
 
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "DUPLICATE_DOCUMENT"
-    rows = documents_by_checksum("acme-lending", str(row["checksum_sha256"]))
+    rows = documents_by_checksum(str(admin_api.tenant_id), str(row["checksum_sha256"]))
     assert len(rows) == 1
 
 

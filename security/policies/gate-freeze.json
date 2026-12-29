@@ -52,9 +52,9 @@
     "tests/gates/tier-gate.test.ts": "15cb69cfb59b928d76bd26f55a38ca97cad1cc9227c9e02323689331e8a605cc",
     "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc",
     "tests/testops/__init__.py": "e7791ddadad883df2fa37d94758f4da25df2f365ecb38ffb47e8284b26d86ffd",
-    "tests/testops/merge_junit.py": "c5da62abdd93e5f42c6c97ea9f9a3c414f020cb3ecb6c977c9d72bcf52aa8764",
+    "tests/testops/merge_junit.py": "6092aa7f1f1e1f504f567f54528fdc0b1adfc2364b2f7e9334b12ff83fbe3bad",
     "tests/testops/quarantine.py": "1463faf46d7dd88900ba5f4e1768e3651ef4626160baecd48b0bbe5f9e7f36f7",
-    "tests/testops/sharding.py": "8bd16b3af2df8a7f13f4a0d3a264de0e6d6efda643ae9ff0fa927966a3b95bfe"
+    "tests/testops/sharding.py": "7c3e7f26a2759ec638d54f9f9223da21b9334e0f764f14b2cef15b3f57e7a6ef"
   },
   "snapshot": {
     "areas": {

@@ -115,6 +115,36 @@ def test_no_shard_report_writes_nothing_and_an_overlap_is_an_error(tmp_path: Pat
     assert not output.exists()
 
 
+ENTITY_BOMB = (
+    '<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa">'
+    + "".join(
+        f'<!ENTITY {new} "{f"&{old};" * 10}">'
+        for old, new in zip("abcdefgh", "bcdefghi", strict=False)
+    )
+    + ']><testsuites><testsuite name="&i;"/></testsuites>'
+)
+EXTERNAL_ENTITY = (
+    '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/hosts">]>'
+    "<testsuites><testsuite>&a;</testsuite></testsuites>"
+)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+@pytest.mark.parametrize("text", [ENTITY_BOMB, EXTERNAL_ENTITY], ids=["bomb", "external"])
+def test_a_hostile_report_is_refused(tmp_path: Path, text: str, encoding: str) -> None:
+    report = tmp_path / "1.xml"
+    report.write_bytes(text.encode(encoding))
+    output = tmp_path / "joined.xml"
+
+    result = _merge("--expect", 1, "--output", output, report)
+
+    assert result.returncode == 1
+    assert "must not have a DOCTYPE" in result.stdout
+    assert not output.exists()
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        sharding.read_junit(report)
+
+
 def test_real_shards_split_a_real_suite() -> None:
     """Through pytest itself: the option, the hook and the plan together."""
 

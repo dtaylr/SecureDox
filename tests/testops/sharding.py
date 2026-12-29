@@ -20,14 +20,13 @@ import json
 import re
 import statistics
 import sys
-
-# The reports are written by our own pytest runs, not taken from outside.
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import pytest
+
+from tests.testops.merge_junit import read_report
 
 ROOT = Path(__file__).resolve().parents[2]
 DURATIONS = Path(__file__).with_name("durations.json")
@@ -99,7 +98,7 @@ def read_junit(path: Path) -> dict[str, float]:
     """Seconds per test file. Skipped and unfinished tests say nothing about time."""
     totals: dict[str, float] = defaultdict(float)
     incomplete: set[str] = set()
-    for case in ET.parse(path).getroot().iter("testcase"):  # noqa: S314
+    for case in read_report(path).iter("testcase"):
         parts = case.get("classname", "").split(".")
         # A test class adds its name after the module: tests.api.test_x.TestY.
         for end in range(len(parts), 0, -1):

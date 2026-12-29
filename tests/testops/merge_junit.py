@@ -14,17 +14,33 @@ from __future__ import annotations
 
 import argparse
 import sys
-
-# The reports are written by our own pytest runs, not taken from outside.
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+
+class _NoDoctype(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ValueError("a test report must not have a DOCTYPE")
+
+
+def read_report(path: Path) -> ET.Element:
+    """The root of a JUnit report.
+
+    XML attacks (entity bombs, external entities) are declared in a DOCTYPE,
+    which pytest never writes. A file that has one is refused before anything
+    in it is expanded.
+    """
+    parser = ET.XMLParser(target=_NoDoctype())  # noqa: S314 - see above
+    parser.feed(path.read_bytes())
+    root: ET.Element = parser.close()
+    return root
 
 
 def merge(reports: list[Path]) -> ET.Element:
     joined = ET.Element("testsuites", name="pytest tests")
     seen: set[tuple[str, str]] = set()
     for report in reports:
-        root = ET.parse(report).getroot()  # noqa: S314
+        root = read_report(report)
         suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
         for suite in suites:
             for case in suite.iter("testcase"):

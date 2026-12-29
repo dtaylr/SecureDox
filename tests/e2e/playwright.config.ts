@@ -15,6 +15,11 @@ export default defineConfig({
     ["list"],
     ["json", { outputFile: "../reports/playwright-results.json" }],
     ["html", { outputFolder: "../reports/playwright-html", open: "never" }],
+    // Screenshots and videos of failures in one file, for the run dashboard.
+    [
+      "./reporters/failure-media.ts",
+      { outputFile: "../reports/playwright-failures.html" },
+    ],
   ],
   use: {
     baseURL: process.env.WEB_BASE_URL ?? "http://localhost:3000",

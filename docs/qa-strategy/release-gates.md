@@ -197,8 +197,11 @@ own charts are on its Speedboard tab (the stopwatch icon).
   rate, latency, queue depth, access denials, audit events and alerts. A gap in
   a line is a service that was down, which the chaos scenarios cause. The data
   is `reports/metrics.json`, in the run's zipped evidence artifact.
-- Traces and screenshots of failed browser tests are only in the zipped
-  `merge-gate-evidence` artifact.
+- When an end-to-end test fails or is flaky, "Failure screenshots and videos" is
+  linked too, on the dashboard and on the run's Summary page. It is one page with
+  the screenshots, videos and traces inside it, written by
+  `tests/e2e/reporters/failure-media.ts`. Above 60 MB it leaves out traces first,
+  then videos, and says so. The zipped `merge-gate-evidence` artifact has them all.
 - Locally: `node --experimental-strip-types scripts/reporting/build-dashboard.ts`
   writes `reports/dashboard/index.html` from the reports you already have. With
   the stack up, run `python3 scripts/reporting/export-metrics.py` first to

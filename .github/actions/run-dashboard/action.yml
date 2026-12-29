@@ -23,8 +23,10 @@ runs:
         node-version: "24"
 
     # An unzipped artifact is one file named after itself, so each Playwright
-    # report gets its own name. Traces and screenshots of failed tests are
-    # separate files: they are only in the zipped evidence artifact.
+    # report gets its own name. Playwright's report keeps the screenshots, videos
+    # and traces of failed tests in separate files, which do not come with it;
+    # playwright-failures.html (tests/e2e/reporters/failure-media.ts) holds them
+    # itself, and exists only when a browser test failed.
     - name: Name the Playwright reports
       shell: bash
       run: |
@@ -33,6 +35,18 @@ runs:
           source="tests/reports/${pair%%:*}/index.html"
           if [ -s "$source" ]; then cp "$source" "dashboard/${pair##*:}.html"; fi
         done
+        failures=tests/reports/playwright-failures.html
+        if [ -s "$failures" ]; then cp "$failures" dashboard/; fi
+
+    - name: Upload failure screenshots and videos
+      id: failures
+      if: hashFiles('dashboard/playwright-failures.html') != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        path: dashboard/playwright-failures.html
+        archive: false
+        overwrite: true
+        retention-days: 30
 
     - name: Upload e2e Playwright report
       id: e2e
@@ -61,10 +75,12 @@ runs:
         FILE: ${{ inputs.file }}
         E2E_URL: ${{ steps.e2e.outputs.artifact-url }}
         SECURITY_URL: ${{ steps.security.outputs.artifact-url }}
+        FAILURES_URL: ${{ steps.failures.outputs.artifact-url }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         node --experimental-strip-types scripts/reporting/build-dashboard.ts \
           --out dashboard/page --title "$TITLE" --run-url "$RUN_URL" \
+          --link "Failure screenshots and videos=${FAILURES_URL}" \
           --link "End-to-end tests=${E2E_URL}" \
           --link "Security tests=${SECURITY_URL}"
         cp dashboard/page/index.html "dashboard/${FILE}"
@@ -83,9 +99,14 @@ runs:
       shell: bash
       env:
         PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+        FAILURES_URL: ${{ steps.failures.outputs.artifact-url }}
       run: |
         {
           cat dashboard/page/summary.md
           echo
           echo "**[Open the dashboard](${PAGE_URL})**"
+          if [ -n "$FAILURES_URL" ]; then
+            echo
+            echo "**[Failure screenshots and videos](${FAILURES_URL})**"
+          fi
         } >> "$GITHUB_STEP_SUMMARY"

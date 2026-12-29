@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { callTool, tools } from "../src/tools.ts";
 
 const requiredTools = [
@@ -66,7 +68,46 @@ function run(): void {
   }) as { required_release_gates: string[] };
   assert.ok(gates.required_release_gates.includes("yarn gate:security"));
 
+  serverSpeaksMcpOverStdio();
+
   console.log(`MCP Test Architect tool tests passed (${requiredTools.length} tools).`);
+}
+
+/** A client starts the server and exchanges one JSON message per line. */
+function serverSpeaksMcpOverStdio(): void {
+  const requests = [
+    JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "analyze_route_risk",
+        arguments: { method: "POST", path: "/api/v1/documents" }
+      }
+    }),
+    JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "no_such_tool" } }),
+    "not json",
+    JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" })
+  ];
+  const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+  const { stdout } = spawnSync(process.execPath, ["--experimental-strip-types", server], {
+    input: `${requests.join("\n")}\n`,
+    encoding: "utf8",
+    timeout: 20_000
+  });
+
+  // Every line parses, and the notification got no answer.
+  const replies = stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(replies.map((reply) => reply.id), [1, 2, 3, 4, null, 5]);
+  assert.equal(replies[0].result.serverInfo.name, "securedox-mcp-test-architect");
+  assert.equal(replies[1].result.tools.length, tools.length);
+  assert.match(replies[2].result.content[0].text, /"risk_level": "P0"/);
+  assert.equal(replies[3].error.code, -32602);
+  assert.equal(replies[4].error.code, -32700);
+  assert.deepEqual(replies[5].result, {});
 }
 
 run();

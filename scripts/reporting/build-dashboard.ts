@@ -16,7 +16,8 @@
 //   summary.md     the same headline as Markdown with a Mermaid chart, for
 //                  $GITHUB_STEP_SUMMARY, where GitHub draws it on the run page
 //   playwright/*   copies of the Playwright HTML reports that exist, linked
-//                  from the page at their Speedboard tab
+//                  from the page at their Speedboard tab, and of the page of
+//                  failure screenshots and videos when a browser test failed
 //
 // Display only: it decides nothing. A report that is absent is shown as "not
 // run", never as zero. Which reports exist is found by looking, so another
@@ -512,7 +513,7 @@ export function renderHtml(
     parts.push(
       section(
         "Browser test reports",
-        `<p>Playwright's own report. The Speedboard tab charts test time; open a test for its step waterfall, and traces when it failed.</p><ul>${options.playwright
+        `<p>Playwright's own report. The Speedboard tab charts test time; open a test for its step waterfall. When a browser test failed, its screenshots, videos and trace are on a page of their own.</p><ul>${options.playwright
           .map(
             (link) =>
               `<li><a href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a></li>`,
@@ -643,6 +644,14 @@ export function build(options: {
   const playwright = options.links ?? [];
   const reports = join(options.root, "tests/reports");
   if (!options.links && existsSync(reports)) {
+    const failures = "playwright-failures.html";
+    if (existsSync(join(reports, failures))) {
+      cpSync(join(reports, failures), join(copies, failures));
+      playwright.push({
+        label: "Failure screenshots and videos",
+        href: `playwright/${failures}`,
+      });
+    }
     for (const name of readdirSync(reports).sort()) {
       if (
         !name.endsWith("playwright-html") ||

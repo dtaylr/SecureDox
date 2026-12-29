@@ -18,7 +18,7 @@ def test_db_helper_validates_document_record(admin_api: ApiClient) -> None:
 
     assert row is not None
     assert row["id"] == document_id
-    assert row["tenant_id"] == "acme-lending"
+    assert row["tenant_id"] == admin_api.tenant_id
     assert row["status"] == reviewed["status"]
     assert row["original_filename"] == fixture.filename
 

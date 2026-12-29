@@ -5,10 +5,10 @@ import hashlib
 from pathlib import Path
 
 from .analysis import components, dependencies, discover_tests
-from .git import GitError, analyze, contract_findings
+from .git import GitError, analyze, contract_findings, read_blobs
 from .models import AnalysisRequest, EvidenceRecord, ReleaseAssessment
 from .providers import MockProvider, UnavailableProvider
-from .retrieval import ingest, retrieve
+from .retrieval import ingest, related
 from .risk import score
 from .evidence import inspect_artifact
 
@@ -69,9 +69,14 @@ def run(request: AnalysisRequest, provider=None) -> ReleaseAssessment:
     if request.ai_enabled:
         provider = provider or MockProvider()
         try:
-            context = retrieve(evidence, " ".join(changed_paths)) if request.retrieval_enabled else evidence[:8]
+            context = evidence[:8]
+            if request.retrieval_enabled:
+                sources = read_blobs(Path(request.repo), changes.head, changed_paths)
+                changed = [item for item in evidence if item.source_location in set(changed_paths)][:8]
+                context = changed + related(evidence, {path: sources.get(path, "") for path in changed_paths})
             result = provider.analyze([c.name for c in impacted], selected, context)
-            _validate_provider_result(result, evidence, selected, [c.name for c in impacted])
+            # Only what the provider was shown can support its claims.
+            _validate_provider_result(result, context, selected, [c.name for c in impacted])
             gaps = result.gaps; ai_status = result.status
             if result.status == "mock": limitations.append("Mock AI output is advisory and is not live model validation.")
         except Exception:

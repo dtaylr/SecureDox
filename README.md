@@ -49,6 +49,11 @@ Test layers are split by risk:
 - `tests/observability`: dashboard, runbook, and metric asset checks.
 - `tests/architecture`: platform and IaC architecture policies.
 
+How the suites stay trustworthy (failure classification, deterministic mocks,
+isolated test data, sharding, golden datasets, metamorphic tests, RAG
+evaluation, quarantine) is in
+[`docs/qa-strategy/test-operations.md`](docs/qa-strategy/test-operations.md).
+
 The point is not “hundreds of tests.” The point is fast evidence that maps to
 real release risk.
 

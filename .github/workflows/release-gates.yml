@@ -25,9 +25,13 @@ env:
 # collect it; only a real failure reads NO-GO, otherwise the decision is
 # ADVISORY. The scorecard table goes to the job summary.
 #
-# main and manual dispatch run the strict lane: scans, the docker compose
-# stack, the full suite set, and a blocking gate:release (release lane, where
-# missing evidence is a blocker).
+# main and manual dispatch run the strict lane (release lane, where missing
+# evidence is a blocker):
+#
+#   release-evidence   scans, the docker compose stack, every suite but chaos
+#   release-chaos      the chaos scenarios in three shards beside it, balanced
+#                      by recorded time, each on a stack of its own
+#   release-readiness  joins the evidence and decides
 
 jobs:
   advisory-readiness:
@@ -98,8 +102,8 @@ jobs:
             tests/reports/
           if-no-files-found: warn
 
-  release-readiness:
-    name: release readiness
+  release-evidence:
+    name: release evidence
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -199,8 +203,6 @@ jobs:
           run_evidence ./scripts/run-performance.sh load
           run_evidence .venv/bin/python -m pytest tools/qip/tests -q --junitxml=reports/junit-qip.xml
           run_evidence .venv/bin/qip evaluate
-          # Last: the P2 chaos scenarios stop, kill and recreate stack services.
-          run_evidence env PYTHON=.venv/bin/python ./tests/chaos/run-scenarios.sh
           exit "$status"
 
       - name: QIP shadow assessment (advisory)
@@ -210,16 +212,6 @@ jobs:
           QIP_BASE: ${{ github.event.before }}
           QIP_HEAD: ${{ github.sha }}
         run: .venv/bin/qip analyze --base "$QIP_BASE" --head "$QIP_HEAD" --config tools/qip/templates/qip.config.json --output-dir reports/qip-shadow
-
-      - name: Release readiness scorecard
-        run: yarn gate:release
-
-      # The merge gate's tier policy applied to every area, not only the ones
-      # a PR touched. Runs even when the scorecard fails, so the release
-      # summary always shows which P0/P1 areas are failing or unproven.
-      - name: Release tier policy
-        if: ${{ !cancelled() }}
-        run: yarn -s gate:tiers evaluate --all --output reports/release-tier-policy.json
 
       - name: Stack logs on failure
         if: failure()
@@ -234,6 +226,138 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose -f infra/docker/docker-compose.yml --env-file .env down -v --remove-orphans
+
+      - name: Upload release evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-evidence
+          path: |
+            reports/
+            tests/reports/
+            security/sbom/
+          if-no-files-found: warn
+          # The release-readiness artifact keeps the full set.
+          retention-days: 7
+
+  # P2 area extended_chaos: every scenario, split by tests/testops/sharding.py.
+  # The scenarios stop and kill services, so shards cannot share a stack. A
+  # failing shard is red here, but the area is P2, so it cannot block the
+  # release decision. To change the count, change the list, SHARDS and --expect.
+  release-chaos:
+    name: release chaos
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Every shard's evidence counts, whatever happens to the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      SHARDS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # Two scenario files run the gate scripts themselves, which need node.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          mkdir -p reports
+          cp .env.example .env
+          yarn install --frozen-lockfile
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r tests/requirements.txt
+
+      - name: Start stack
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --env-file .env \
+            up -d --build --wait postgres redis api worker
+          make migrate
+          make seed
+
+      - name: Chaos scenarios (this shard)
+        env:
+          PYTHON: .venv/bin/python
+          SHARD: ${{ matrix.shard }}
+        run: ./tests/chaos/run-scenarios.sh --shard "$SHARD/$SHARDS"
+
+      - name: Capture stack logs
+        if: always()
+        run: docker compose -f infra/docker/docker-compose.yml --env-file .env logs --no-color --tail=300 > reports/chaos-stack-logs.txt 2>&1 || true
+
+      - name: Upload shard evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-chaos-${{ matrix.shard }}
+          path: |
+            reports/junit-chaos.xml
+            reports/chaos-stack-logs.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  release-readiness:
+    name: release readiness
+    needs: [release-evidence, release-chaos]
+    # Decides even when an evidence job failed, so the summary shows why.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Install gate runner
+        run: yarn install --frozen-lockfile
+
+      # Fails when the evidence job uploaded nothing: there is nothing to judge.
+      - name: Download release evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: release-evidence
+          path: .
+
+      # A pattern that matches nothing is not an error. One folder per shard.
+      - name: Download chaos evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: release-chaos-*
+          path: chaos-shards
+
+      - name: Join the chaos shards
+        run: python3 tests/testops/merge_junit.py --expect 3 --output reports/junit-chaos.xml chaos-shards/*/junit-chaos.xml
+
+      - name: Release readiness scorecard
+        run: yarn gate:release
+
+      # The merge gate's tier policy applied to every area, not only the ones
+      # a PR touched. Runs even when the scorecard fails, so the release
+      # summary always shows which P0/P1 areas are failing or unproven.
+      - name: Release tier policy
+        if: ${{ !cancelled() }}
+        run: yarn -s gate:tiers evaluate --all --output reports/release-tier-policy.json
+
+      # The scans are blocking steps of the evidence job. If one of them, or the
+      # stack, failed there, the reports above are incomplete.
+      - name: Fail closed if evidence collection broke
+        if: ${{ !cancelled() && needs.release-evidence.result != 'success' }}
+        env:
+          EVIDENCE_RESULT: ${{ needs.release-evidence.result }}
+        run: |
+          echo "::error::release evidence finished as '${EVIDENCE_RESULT}'; the release decision cannot trust partial evidence."
+          exit 1
 
       - name: Upload release summary
         if: always()

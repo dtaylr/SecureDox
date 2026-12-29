@@ -852,7 +852,28 @@ describe("real policy", () => {
     });
 
     test("every chaos scenario runs on main; a pull request runs only scenarios the policy names", () => {
-      assert.match(workflow("release-gates.yml"), FULL_CHAOS);
+      const { jobs } = parse(workflow("release-gates.yml"));
+      const runs = (job: string): string[] =>
+        jobs[job].steps.map((step: { run?: string }) => step.run ?? "");
+      // Every shard of the split runs, or some scenarios silently would not.
+      const total = jobs["release-chaos"].env.SHARDS;
+      assert.ok(total > 0);
+      assert.deepEqual(
+        jobs["release-chaos"].strategy.matrix.shard,
+        Array.from({ length: total }, (_, index) => index + 1),
+      );
+      assert.ok(
+        runs("release-chaos").includes(
+          './tests/chaos/run-scenarios.sh --shard "$SHARD/$SHARDS"',
+        ),
+      );
+      // And the decision waits for all of them and reads them.
+      assert.ok(jobs["release-readiness"].needs.includes("release-chaos"));
+      assert.ok(
+        runs("release-readiness").some((run) =>
+          run.includes(`merge_junit.py --expect ${total} `),
+        ),
+      );
       const mergeGate = workflow("merge-gate.yml");
       assert.doesNotMatch(mergeGate, FULL_CHAOS);
       const selected =
@@ -869,6 +890,21 @@ describe("real policy", () => {
           known.includes(name),
           `${name} is not extended_chaos evidence`,
         );
+    });
+
+    test("the release decision fails closed when its evidence job failed", () => {
+      const steps: {
+        name?: string;
+        if?: string;
+        "continue-on-error"?: boolean;
+      }[] = parse(workflow("release-gates.yml")).jobs["release-readiness"]
+        .steps;
+      const guard = steps.find((step) => step.name?.startsWith("Fail closed"));
+      assert.match(
+        guard?.if ?? "",
+        /needs\.release-evidence\.result != 'success'/,
+      );
+      assert.ok(steps.every((step) => !step["continue-on-error"]));
     });
 
     test("neither the chaos job nor the dashboard can block a merge", () => {

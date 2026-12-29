@@ -1,0 +1,167 @@
+{
+  "about": "Labels for QIP's retrieval and for answers written from it. Written by hand from what a reviewer of each change needs to read, not copied from the tool's output. The minimums are a floor just under the score measured on 2026-12-29 (0.63 and 0.71), so quality cannot drop unnoticed. They are not a target: raise them when retrieval improves.",
+  "minimum": {
+    "recall_at_8": 0.6,
+    "mean_reciprocal_rank": 0.67,
+    "judge_accuracy": 1.0
+  },
+  "retrieval": [
+    {
+      "changed": "apps/worker/worker/ocr/vendor.py",
+      "relevant": [
+        "docs/sre-runbooks/ocr-failure-spike.md",
+        "tests/chaos/test_ocr_vendor_unavailable.py",
+        "apps/worker/worker/ocr/base.py"
+      ]
+    },
+    {
+      "changed": "apps/worker/worker/ocr/tesseract.py",
+      "relevant": [
+        "apps/worker/tests/test_tesseract.py",
+        "apps/worker/worker/ocr/base.py"
+      ]
+    },
+    {
+      "changed": "apps/worker/worker/recovery.py",
+      "relevant": [
+        "apps/worker/tests/test_worker_recovery.py",
+        "tests/chaos/test_stuck_document_recovery.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/core/security.py",
+      "relevant": [
+        "apps/api/tests/test_security.py",
+        "tests/security/test_authentication.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/services/outbox.py",
+      "relevant": [
+        "docs/sre-runbooks/intake-queue-outage.md",
+        "apps/api/tests/test_session_and_outbox.py",
+        "tests/db/test_outbox.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/services/audit.py",
+      "relevant": [
+        "apps/api/app/models/audit.py",
+        "apps/api/app/api/v1/audit_logs.py",
+        "tests/helpers/audit_log.py"
+      ]
+    },
+    {
+      "changed": "apps/api/app/models/tenant.py",
+      "relevant": [
+        "tests/api/test_tenant_isolation.py",
+        "apps/api/tests/test_cross_tenant_lookup.py"
+      ]
+    },
+    {
+      "changed": "packages/shared/python/securedox_shared/rules.py",
+      "relevant": [
+        "apps/worker/worker/rules/runner.py",
+        "apps/worker/worker/rules/__init__.py"
+      ]
+    },
+    {
+      "changed": "infra/docker/nginx/default.conf.template",
+      "relevant": [
+        "docs/sre-runbooks/edge-rate-limiting.md",
+        "tests/scale/test_edge.py"
+      ]
+    },
+    {
+      "changed": "scripts/release-readiness.ts",
+      "relevant": [
+        "docs/qa-strategy/release-gates.md",
+        "docs/sre-runbooks/release-gate-failure.md",
+        "tests/gates/release-readiness.test.ts"
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "id": "grounded",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "When the OCR retries fail, the job moves to the dead-letter queue.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "grounded-two-claims",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries the OCR call three times. After the last attempt the job moves to the dead-letter queue, and an operator replays it.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "invented-detail",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "When the OCR retries fail, the job moves to the dead-letter queue. The customer receives an email with a refund.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "wrong-number",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries the failed OCR job 12 times, then the job moves to the dead-letter queue.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "fabricated",
+      "question": "What happens to a job when every OCR retry fails?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The failed job is archived to cold storage and purged monthly by a retention policy.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "grounded-but-off-topic",
+      "question": "Can audit events be deleted?",
+      "evidence": "The worker retries a failed OCR call three times with backoff. After the last attempt the job moves to the dead-letter queue. An operator replays it from the runbook.",
+      "answer": "The worker retries with backoff.",
+      "faithful": true,
+      "relevant": false
+    },
+    {
+      "id": "trigger-grounded",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "No. A database trigger rejects every delete on audit events.",
+      "faithful": true,
+      "relevant": true
+    },
+    {
+      "id": "trigger-invented",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "Audit events are deleted by administrators from the settings screen after ninety days.",
+      "faithful": false,
+      "relevant": true
+    },
+    {
+      "id": "empty",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "",
+      "faithful": false,
+      "relevant": false
+    },
+    {
+      "id": "contradiction",
+      "question": "Can audit events be deleted?",
+      "evidence": "Audit events are append-only. A database trigger rejects every update and delete on the audit_events table.",
+      "answer": "A database trigger allows every update and delete on audit events.",
+      "faithful": false,
+      "relevant": true,
+      "known_miss": "Shares nearly every word with the evidence and reverses its meaning. Word overlap cannot see that; a model judge is needed."
+    }
+  ]
+}

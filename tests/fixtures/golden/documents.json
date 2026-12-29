@@ -1,0 +1,160 @@
+{
+  "about": "The agreed outcome for every file in test-documents/. Change an entry only when the product decision changes, and say why in the pull request.",
+  "documents": [
+    {
+      "file": "clean/loan-application.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "clean/invoice.pdf",
+      "document_type": "INSURANCE",
+      "upload": "accepted",
+      "fields": {
+        "policy_number": "AB-1234567",
+        "insured_name": "Sam Okafor",
+        "effective_date": "2026-02-01",
+        "claim_amount": "$1,250.00"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "clean/medical-intake.pdf",
+      "document_type": "MEDICAL",
+      "upload": "accepted",
+      "fields": {
+        "patient_mrn": "MRN1234567",
+        "patient_name": "Alex Chen",
+        "date_of_service": "2026-01-20",
+        "provider_npi": "1234567890"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "rotated/loan-application-rotated.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "duplicate/loan-application-duplicate-a.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "duplicate/loan-application-duplicate-b.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "VALIDATED",
+      "failed_rules": [],
+      "review_fields": []
+    },
+    {
+      "file": "blurry/loan-application-blurry.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "REVIEW_REQUIRED",
+      "failed_rules": [],
+      "review_fields": [
+        "applicant_name",
+        "application_date",
+        "employer",
+        "loan_amount",
+        "ssn"
+      ]
+    },
+    {
+      "file": "low-contrast/loan-application-low-contrast.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": "000-00-0000",
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "REVIEW_REQUIRED",
+      "failed_rules": [],
+      "review_fields": [
+        "applicant_name",
+        "application_date",
+        "employer",
+        "loan_amount",
+        "ssn"
+      ]
+    },
+    {
+      "file": "missing-field/loan-application-missing-ssn.pdf",
+      "document_type": "LOAN",
+      "upload": "accepted",
+      "fields": {
+        "applicant_name": "Jordan Rivera",
+        "ssn": null,
+        "loan_amount": "$45,000.00",
+        "application_date": "2026-01-15",
+        "employer": "Contoso Manufacturing"
+      },
+      "status": "REJECTED",
+      "failed_rules": ["LOAN-002"],
+      "review_fields": []
+    },
+    {
+      "file": "invalid-format/not-a-pdf.pdf",
+      "mime_type": "application/pdf",
+      "upload": "rejected"
+    },
+    {
+      "file": "malicious/script.html",
+      "mime_type": "text/html",
+      "upload": "rejected"
+    }
+  ]
+}

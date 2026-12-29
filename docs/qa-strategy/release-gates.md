@@ -325,7 +325,8 @@ P2 area `extended_chaos`. Each scenario links to the runbook it exercises.
 
 The scenarios stop, kill and recreate services, so they only run with
 `SECUREDOX_CHAOS=1` (the script sets it), and each one restores what it broke.
-All of them run last in the release lane, on every push to `main`. A PR that
+All of them run in the release lane, on every push to `main`: three shards, each
+with its own stack, beside the other release evidence. A PR that
 touches `extended_chaos` runs two of them, in a job of their own beside the
 evidence job, to keep the merge gate under 10 minutes: a worker killed with a
 job in flight, and Redis stopped during an upload. Those are the two faults

@@ -37,8 +37,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"output": str(out), "recommendation": assessment.recommendation, "risk": assessment.risk.score, "risk_contributions": assessment.risk.contributions, "risk_context": "advisory change score; security and release gates are separate"}, indent=2)); return 0
     if args.command == "evaluate":
         from .evaluation import run_heldout
+        from .rag import evaluate, write_results
         result = run_heldout()
-        print(json.dumps(result, indent=2)); return 0 if result["status"] == "passed" else 1
+        result["rag"] = evaluate(".")
+        write_results(result["rag"])
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] == "passed" and result["rag"]["status"] != "failed" else 1
     if args.command == "compare": print(json.dumps({"status": "ready", "message": "Comparison is represented in benchmark fixtures; no model claims are fabricated."}, indent=2)); return 0
     return 0
 

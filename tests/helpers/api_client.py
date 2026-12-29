@@ -16,6 +16,8 @@ class ApiClient:
         default_factory=lambda: os.getenv("API_BASE_URL", "http://localhost:8000")
     )
     token: str | None = None
+    #: The tenant of the last sign-in, for checks against the database.
+    tenant_id: str | None = None
 
     def health(self) -> bool:
         try:
@@ -36,6 +38,7 @@ class ApiClient:
         )
         response.raise_for_status()
         self.token = str(response.json()["access_token"])
+        self.tenant_id = user.tenant_id
         return self.token
 
     def upload_document(

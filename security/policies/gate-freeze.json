@@ -6,7 +6,7 @@
     ".github/workflows/platform-iac.yml": "16be5c7bae6a7890644a41a3aa95691e241dbeed6f0cada1d9f6a1fc2a0a1f21",
     ".github/workflows/qip-advisory.yml": "b91be3bb258b708f2e9ec89355249f80c9080933006287c45f84beff209f13ca",
     ".github/workflows/quality-checks.yml": "29be98f90dd30a07158dcf3b495268a9495087113a674391f94357a9f13b6a00",
-    ".github/workflows/release-gates.yml": "7d9f1e649406676a3b57b42ac5596943d63e3a1670f6043d6bd9c0c0ad7235eb",
+    ".github/workflows/release-gates.yml": "396c1d6e4dd48b71f8bea6f71ff4ae71e64e7dd3d9982057bd65b850dbea05ff",
     ".github/workflows/scale-nightly.yml": "ced493fd884a37409cb5282abdfa85d98b1bf2a85e5b2ce4945562cd2062649b",
     ".github/workflows/security-gates.yml": "85a1ad7f1c93d7571999c15ac157f7de5e097607e66af0ef337a914626f2ca2a",
     ".hadolint.yaml": "3db79174ac399e548a8ea0da4de548c25c158b99fe59e6ac025cba15dab3af68",
@@ -45,11 +45,11 @@
     "security/trivy/trivy.yaml": "9fd7356f171a36a89f4ccbf5c4b3ec03339294f34ceca1af91d97621631e1504",
     "tests/chaos/run-scenarios.sh": "619dea6711ab0e8af46f0984ab1e4fc91644b12f3cb6a77e0c6201b2e20af26f",
     "tests/gates/freeze.test.ts": "948c8e1dab2166bb2f2681fdad3800f6bf043531905a113d93309c2edb2b46af",
-    "tests/gates/release-readiness.test.ts": "625fc31d4b675a691a9157bc9baa1ea52ac68181b3b1e5102c60529d4ad193c7",
+    "tests/gates/release-readiness.test.ts": "fcb6f957af608ee6cd70dce44090d7e7b0f25d1ffa1de2f0fea4c8a45018f0ea",
     "tests/gates/repo-hygiene.test.ts": "d595c90a99df432c64ce99be912be6ca204ac60f6cce0655bd0cfc1eaf13f574",
     "tests/gates/scanner-plants.test.ts": "7ce9963a2d85d9446d1a639868cd68bf3aaa8462bff5297d084102ba4fb34572",
     "tests/gates/security-release-gate.test.ts": "b7e00028922907ecd81c8b059de5a12460783681072c51dc524e47ef2bc68834",
-    "tests/gates/tier-gate.test.ts": "f38d4ec888c45da2c370a4486b85c56838fe729d5074748484f47c8507047d33",
+    "tests/gates/tier-gate.test.ts": "15cb69cfb59b928d76bd26f55a38ca97cad1cc9227c9e02323689331e8a605cc",
     "tests/performance/k6/upload.js": "e17d33c2e326d90e314711712e061e1e59a977767aec607b83e8bd17b38e6adc"
   },
   "snapshot": {
@@ -301,7 +301,9 @@
       ],
       ".github/workflows/quality-checks.yml": ["lint and typecheck"],
       ".github/workflows/release-gates.yml": [
+        "release chaos",
         "release dashboard (advisory)",
+        "release evidence",
         "release readiness",
         "release readiness (advisory)"
       ],

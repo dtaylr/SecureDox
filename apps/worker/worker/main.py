@@ -51,6 +51,7 @@ import time
 import uuid
 from typing import Any
 
+import uvloop
 from pydantic import ValidationError as PydanticValidationError
 from redis.exceptions import WatchError
 from sqlalchemy import text
@@ -568,7 +569,9 @@ async def _amain() -> None:
 
 def main() -> None:
     try:
-        asyncio.run(_amain())
+        # The event loop uvicorn already gives the API. One worker process is
+        # limited by one core, so a cheaper loop is directly more documents.
+        uvloop.run(_amain())
     except KeyboardInterrupt:  # pragma: no cover - interactive use only
         pass
 

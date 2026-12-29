@@ -177,6 +177,27 @@ async def test_a_worker_that_lost_the_document_writes_nothing_over_it() -> None:
     assert not [row for row in bench.added if isinstance(row, ExtractedField)]
 
 
+async def test_a_document_costs_no_more_round_trips_than_it_needs() -> None:
+    """One worker process is limited by one core, and this is its hot path.
+
+    Reloading the child rows at every locked re-read, and writing each status
+    step separately, once made a document cost about 40% more. The backlog then
+    outgrew its limit under the release load test and uploads were refused.
+    """
+    bench = Bench()
+
+    await bench.process(ScriptedVendor([extraction(FIELDS)]))
+
+    rereads = [call.kwargs for call in bench.session.refresh.await_args_list]
+    assert [read["with_for_update"] for read in rereads] == [True, True]
+    children = {"extracted_fields", "validation_results"}
+    assert [children & set(read["attribute_names"]) for read in rereads] == [set(), children]
+    assert all("status" in read["attribute_names"] for read in rereads)
+    # The read, the claim, the result: each written once, by its commit.
+    assert bench.session.commit.await_count == 3
+    bench.session.flush.assert_not_awaited()
+
+
 @pytest.mark.parametrize("ocr_read", [None, "Acmee"])
 async def test_a_human_correction_outranks_a_second_extraction(ocr_read: str | None) -> None:
     """Also when OCR had read nothing, so there is no original value to keep."""

@@ -602,6 +602,9 @@ Settings > Code security.
   The release lane runs the longer load profile (on `main` at 326dc1d:
   12,418 requests, p95 125.64 ms, 0% errors, against an 800 ms limit). A
   2-CPU local Docker VM can exceed the limit; judge by the CI artifact.
+  An upload refused with 503 counts as an error. If "Uploads Shed" rises in the
+  run's metrics, the worker fell behind: compare its speed with the previous
+  release before changing the load (2026-12-29: it had become slower).
 - The flake rate covers the e2e suite only, which is 3 tests today (one
   spec in three browsers). One flaky test is 33%, over the 2% limit, so the
   rate is a coarse tripwire, not a statistic. It gets meaningful as the
